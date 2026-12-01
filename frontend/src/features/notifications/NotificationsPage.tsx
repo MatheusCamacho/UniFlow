@@ -1,53 +1,62 @@
 import { useEffect, useState } from "react";
 import { Bell, Check, RefreshCw } from "lucide-react";
 import { apiFetch, formatDateTime } from "../../lib/api";
-import { NotificationItem } from "../../types";
+import { NotificationItem, SyncRun } from "../../types";
 
 export function NotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [checking, setChecking] = useState(false);
+  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
 
   async function load() {
     setItems(await apiFetch<NotificationItem[]>("/notifications"));
   }
 
   useEffect(() => {
-    load();
+    load().catch((err: Error) => setFeedback({ message: err.message, error: true }));
   }, []);
 
   async function handleCheckNow() {
     setChecking(true);
+    setFeedback(null);
     try {
-      await apiFetch("/integrations/deadlines/check", { method: "POST" });
+      const run = await apiFetch<SyncRun>("/integrations/deadlines/check", { method: "POST" });
       await load();
+      setFeedback({ message: run.error_summary || "Prazos verificados.", error: !!run.error_summary });
+    } catch (err) {
+      setFeedback({ message: err instanceof Error ? err.message : "Não foi possível verificar os prazos.", error: true });
     } finally {
       setChecking(false);
     }
   }
 
   async function markRead(id: string) {
-    await apiFetch(`/notifications/${id}/read`, { method: "PATCH" });
-    await load();
+    try {
+      await apiFetch(`/notifications/${id}/read`, { method: "PATCH" });
+      await load();
+    } catch (err) {
+      setFeedback({ message: err instanceof Error ? err.message : "Não foi possível marcar o aviso como lido.", error: true });
+    }
   }
 
   return (
     <div className="space-y-8">
       <header className="pb-5 border-b border-line flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs uppercase tracking-[0.16em] text-muted">Alertas automatizados</p>
-          <h1 className="font-editorial text-3xl font-semibold mt-1">Central de notificações</h1>
+          <h1 className="page-heading">Avisos</h1>
         </div>
         <button
           onClick={handleCheckNow}
           disabled={checking}
-          className="inline-flex items-center gap-2 px-4 py-2 border border-line bg-surface text-sm hover:border-accent"
+          className="button"
         >
           <RefreshCw className={`w-4 h-4 ${checking ? "animate-spin" : ""}`} />
-          Avaliar prazos agora
+          Verificar prazos
         </button>
       </header>
 
-      <div className="divide-y divide-line border-t border-b border-line bg-surface">
+      {feedback && <p role="status" className={`notice ${feedback.error ? "notice-error" : ""}`}>{feedback.message}</p>}
+      <div className="panel divide-y divide-line">
         {items.length === 0 ? (
           <div className="p-6 text-sm text-muted flex items-center gap-2">
             <Bell className="w-4 h-4" />

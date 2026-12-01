@@ -1,103 +1,99 @@
-import { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
-import {
-  Bell,
-  BookOpen,
-  Calendar,
-  CheckSquare,
-  LayoutDashboard,
-  LogOut,
-  RefreshCw,
-} from "lucide-react";
+import { ReactNode, useEffect, useState } from "react";
+import { NavLink, useLocation } from "react-router-dom";
+import { Bell, BookOpen, CalendarDays, CircleCheck, Ellipsis, House, Layers2, LogOut, SlidersHorizontal, X } from "lucide-react";
 import { User } from "../types";
 
-interface LayoutProps {
-  user: User;
-  onLogout: () => void;
-  children: ReactNode;
-}
-
-const navItems = [
-  { to: "/", label: "Hoje", icon: LayoutDashboard },
-  { to: "/tasks", label: "Tarefas", icon: CheckSquare },
-  { to: "/calendar", label: "Calendário", icon: Calendar },
+const mainItems = [
+  { to: "/", label: "Hoje", icon: House },
+  { to: "/calendar", label: "Agenda", icon: CalendarDays },
+  { to: "/tasks", label: "Tarefas", icon: CircleCheck },
   { to: "/subjects", label: "Disciplinas", icon: BookOpen },
-  { to: "/notifications", label: "Avisos", icon: Bell },
-  { to: "/integrations", label: "Automação", icon: RefreshCw },
 ];
 
-export function Layout({ user, onLogout, children }: LayoutProps) {
+const extraItems = [
+  { to: "/notifications", label: "Avisos", icon: Bell },
+  { to: "/integrations", label: "Integrações", icon: SlidersHorizontal },
+];
+
+function NavigationLinks({ items }: { items: typeof mainItems }) {
+  return items.map(({ to, label, icon: Icon }) => (
+    <NavLink key={to} to={to} end={to === "/"} className="nav-link">
+      <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
+      <span>{label}</span>
+    </NavLink>
+  ));
+}
+
+function Brand() {
+  return <span className="brand"><span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>UniFlow</span>;
+}
+
+export function Layout({ user, onLogout, children }: { user: User; onLogout: () => void; children: ReactNode }) {
+  const { pathname } = useLocation();
+  const [expandedPath, setExpandedPath] = useState<string | null>(null);
+  const expanded = expandedPath === pathname;
+  const extraActive = extraItems.some((item) => item.to === pathname);
+  const initials = user.display_name.trim().split(/\s+/).slice(0, 2).map((name) => name[0]).join("").toUpperCase();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setExpandedPath(null);
+        document.getElementById("mobile-more")?.focus();
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [expanded]);
+
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-paper text-ink">
-      {/* Navegação lateral desktop */}
-      <aside className="hidden md:flex md:flex-col w-60 border-r border-line bg-surface px-5 py-7 justify-between shrink-0">
-        <div>
-          <div className="pb-6 mb-6 border-b border-line">
-            <p className="text-[11px] uppercase tracking-[0.18em] text-muted">
-              Personal Academic
-            </p>
-            <h1 className="font-editorial text-2xl font-semibold tracking-tight text-ink mt-1">
-              UniFlow
-            </h1>
-          </div>
-
-          <nav className="space-y-1">
-            {navItems.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === "/"}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 text-sm rounded transition-colors ${
-                    isActive
-                      ? "bg-accent-soft text-accent font-medium"
-                      : "text-muted hover:text-ink hover:bg-paper"
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4" />
-                <span>{label}</span>
-              </NavLink>
-            ))}
-          </nav>
-        </div>
-
-        <div className="pt-5 border-t border-line">
-          <p className="text-xs font-medium text-ink truncate">{user.display_name}</p>
-          <p className="text-xs text-muted truncate mb-3">{user.email}</p>
-          <button
-            onClick={onLogout}
-            className="flex items-center gap-2 text-xs text-muted hover:text-danger transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Encerrar sessão
+    <div className="app-shell">
+      <a className="skip-link" href="#main">Ir para o conteúdo</a>
+      <aside className="sidebar hidden md:flex">
+        <NavLink to="/" className="sidebar-brand" aria-label="UniFlow, início"><Brand /></NavLink>
+        <nav aria-label="Menu principal" className="sidebar-nav">
+          <NavigationLinks items={mainItems} />
+          <div className="nav-divider" />
+          <NavigationLinks items={extraItems} />
+        </nav>
+        <div className="sidebar-account">
+          <span className="avatar" aria-hidden="true">{initials}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{user.display_name}</span>
+          <button type="button" className="nav-logout" onClick={onLogout} aria-label="Sair da conta" title="Sair da conta">
+            <LogOut size={18} />
           </button>
         </div>
       </aside>
 
-      {/* Conteúdo principal */}
-      <main className="flex-1 pb-20 md:pb-10 px-4 sm:px-8 lg:px-12 py-6 md:py-10 max-w-5xl w-full mx-auto">
-        {children}
-      </main>
+      <div className="min-w-0 flex-1">
+        <header className="mobile-header md:hidden">
+          <NavLink to="/" aria-label="UniFlow, início"><Brand /></NavLink>
+          <span className="avatar" aria-label={user.display_name}>{initials}</span>
+        </header>
+        <main id="main" className={`workspace ${pathname === "/" || pathname === "/calendar" ? "" : "legacy-page"}`} tabIndex={-1}>{children}</main>
+      </div>
 
-      {/* Navegação inferior mobile */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-surface border-t border-line flex justify-around py-2 px-1 z-30">
-        {navItems.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === "/"}
-            className={({ isActive }) =>
-              `flex flex-col items-center gap-1 px-2 py-1 text-[11px] ${
-                isActive ? "text-accent font-medium" : "text-muted"
-              }`
-            }
-          >
-            <Icon className="w-4 h-4" />
-            <span>{label}</span>
-          </NavLink>
-        ))}
-      </nav>
+      <div className="mobile-dock md:hidden">
+        {expanded && (
+          <div id="mobile-extra" className="mobile-extra">
+            <nav aria-label="Mais opções" onClick={() => setExpandedPath(null)}><NavigationLinks items={extraItems} /></nav>
+            <button type="button" className="nav-link w-full" onClick={onLogout}><LogOut size={19} /> Sair da conta</button>
+          </div>
+        )}
+        <nav aria-label="Menu principal" className="mobile-nav">
+          <NavigationLinks items={mainItems} />
+          <button type="button" id="mobile-more" className={`nav-link ${extraActive || expanded ? "active" : ""}`}
+            aria-expanded={expanded} aria-controls={expanded ? "mobile-extra" : undefined}
+            onClick={() => setExpandedPath(expanded ? null : pathname)}>
+            {expanded ? <X size={19} /> : <Ellipsis size={19} />}<span>Mais</span>
+          </button>
+        </nav>
+      </div>
     </div>
   );
 }

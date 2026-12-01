@@ -48,7 +48,16 @@ export interface CalendarEvent {
   origin: "uniflow" | "google" | "ics" | "task";
   sync_to_google: boolean;
   is_read_only: boolean;
+  google_sync: EventGoogleSync | null;
   subject?: Subject | null;
+}
+
+export interface EventGoogleSync {
+  status: "synced" | "pending" | "paused";
+  calendar_id: string;
+  connection_status: string;
+  last_synced_at: string | null;
+  is_linked: boolean;
 }
 
 export interface GoogleStatus {
@@ -57,6 +66,17 @@ export interface GoogleStatus {
   account_email: string | null;
   calendar_id: string | null;
   last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface GoogleSetup {
+  redirect_uri: string;
+  setup_error: string | null;
+}
+
+export interface GoogleCalendar {
+  id: string;
+  calendar_id: string;
   last_error: string | null;
 }
 

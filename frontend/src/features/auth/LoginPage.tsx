@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { Layers2 } from "lucide-react";
 import { apiFetch, setCsrfToken } from "../../lib/api";
 import { User } from "../../types";
 
@@ -32,55 +33,54 @@ export function LoginPage({ onSuccess }: Props) {
 
   return (
     <div className="min-h-screen flex items-center justify-center px-4 bg-paper">
-      <div className="w-full max-w-md bg-surface border border-line p-8">
-        <p className="text-[11px] uppercase tracking-[0.2em] text-muted">
-          Personal Academic Management
-        </p>
-        <h1 className="font-editorial text-3xl font-semibold mt-1 text-ink">UniFlow</h1>
-        <p className="text-sm text-muted mt-2 mb-6">
-          Acesse sua central acadêmica pessoal.
-        </p>
+      <div className="panel w-full max-w-md p-6 sm:p-8">
+        <span className="brand-icon mb-4"><Layers2 size={21} aria-hidden="true" /></span>
+        <h1 className="page-heading mb-6">Entrar no UniFlow</h1>
 
         {error && (
-          <div className="mb-4 p-3 border border-danger/40 bg-danger/5 text-danger text-sm">
+          <div className="notice notice-error mb-4" role="alert">
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs uppercase tracking-wider text-muted mb-1">
+            <label htmlFor="login-email" className="mb-1.5 block text-sm font-semibold">
               E-mail
             </label>
             <input
               type="email"
+              id="login-email"
+              autoComplete="username"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3 py-2 bg-paper border border-line text-sm focus:outline-none focus:border-accent"
+              className="field"
             />
           </div>
 
           <div>
-            <label className="block text-xs uppercase tracking-wider text-muted mb-1">
+            <label htmlFor="login-password" className="mb-1.5 block text-sm font-semibold">
               Senha
             </label>
             <input
               type="password"
+              id="login-password"
+              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full px-3 py-2 bg-paper border border-line text-sm focus:outline-none focus:border-accent"
+              className="field"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 bg-accent text-surface text-sm font-medium hover:opacity-95 disabled:opacity-60 transition-opacity"
+            className="button button-primary w-full"
           >
-            {loading ? "Entrando..." : "Entrar no UniFlow"}
+            {loading ? "Entrando…" : "Entrar"}
           </button>
         </form>
       </div>

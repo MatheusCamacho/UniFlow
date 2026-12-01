@@ -9,46 +9,63 @@ export function SubjectsPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [name, setName] = useState("");
   const [professor, setProfessor] = useState("");
-  const [term, setTerm] = useState("2026/2");
+  const [term, setTerm] = useState("");
   const [color, setColor] = useState(PALETTE[0]);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   async function load() {
     setSubjects(await apiFetch<Subject[]>("/subjects"));
   }
 
   useEffect(() => {
-    load();
+    load().catch((err: Error) => setError(err.message));
   }, []);
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
-    await apiFetch("/subjects", {
-      method: "POST",
-      body: JSON.stringify({ name: name.trim(), professor: professor || null, term: term || null, color }),
-    });
-    setName("");
-    setProfessor("");
-    await load();
+    if (name.trim().length < 2) { setError("Digite um nome com pelo menos dois caracteres."); return; }
+    setError("");
+    setSaving(true);
+    try {
+      await apiFetch("/subjects", {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim(), professor: professor.trim() || null, term: term.trim() || null, color }),
+      });
+      setName("");
+      setProfessor("");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível criar a disciplina.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleArchive(id: string) {
-    await apiFetch(`/subjects/${id}`, { method: "DELETE" });
-    await load();
+    setError("");
+    try {
+      await apiFetch(`/subjects/${id}`, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível arquivar a disciplina.");
+    }
   }
 
   return (
     <div className="space-y-8">
       <header className="pb-5 border-b border-line">
-        <p className="text-xs uppercase tracking-[0.16em] text-muted">Estrutura letiva</p>
-        <h1 className="font-editorial text-3xl font-semibold mt-1">Disciplinas</h1>
+        <h1 className="page-heading">Disciplinas</h1>
       </header>
 
-      <form onSubmit={handleCreate} className="bg-surface border border-line p-5 space-y-4">
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      <form onSubmit={handleCreate} className="panel p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <input
             type="text"
             required
+            aria-label="Nome da disciplina"
+            maxLength={160}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Nome da disciplina"
@@ -57,6 +74,8 @@ export function SubjectsPage() {
           <input
             type="text"
             value={professor}
+            aria-label="Professor"
+            maxLength={120}
             onChange={(e) => setProfessor(e.target.value)}
             placeholder="Professor(a)"
             className="md:col-span-4 px-3 py-2 bg-paper border border-line text-sm"
@@ -64,6 +83,8 @@ export function SubjectsPage() {
           <input
             type="text"
             value={term}
+            aria-label="Semestre"
+            maxLength={80}
             onChange={(e) => setTerm(e.target.value)}
             placeholder="Semestre (ex: 2026/2)"
             className="md:col-span-3 px-3 py-2 bg-paper border border-line text-sm"
@@ -72,10 +93,12 @@ export function SubjectsPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted">Cor:</span>
-            {PALETTE.map((hex) => (
+            {PALETTE.map((hex, index) => (
               <button
                 key={hex}
                 type="button"
+                aria-label={["Azul", "Verde", "Ocre", "Vinho", "Cinza", "Lilás"][index]}
+                aria-pressed={color === hex}
                 onClick={() => setColor(hex)}
                 style={{ backgroundColor: hex }}
                 className={`w-5 h-5 rounded-full ${
@@ -86,15 +109,17 @@ export function SubjectsPage() {
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-accent text-surface text-sm font-medium"
+            disabled={saving}
+            className="button button-primary"
           >
             <Plus className="w-4 h-4" />
-            Criar disciplina
+            {saving ? "Salvando…" : "Criar disciplina"}
           </button>
         </div>
       </form>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {subjects.length === 0 && !error && <p className="panel p-5 text-sm text-muted">Nenhuma disciplina cadastrada.</p>}
         {subjects.map((s) => (
           <div key={s.id} className="bg-surface border border-line p-5 flex justify-between items-start gap-4">
             <div className="flex gap-3">

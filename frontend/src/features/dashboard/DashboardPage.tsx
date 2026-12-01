@@ -1,200 +1,134 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertCircle, Calendar, CheckCircle2, Clock, RefreshCw } from "lucide-react";
+import { ArrowUpRight, CalendarDays, CheckCircle2, CircleAlert, ListTodo, RefreshCw } from "lucide-react";
 import { apiFetch, formatDateTime } from "../../lib/api";
-import { DashboardData, User } from "../../types";
+import { DashboardData, SyncRun, Task, User } from "../../types";
+
+const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
+const time = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export function DashboardPage({ user }: { user: User }) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
 
   async function load() {
-    const res = await apiFetch<DashboardData>("/dashboard");
-    setData(res);
+    setData(await apiFetch<DashboardData>("/dashboard"));
   }
 
   useEffect(() => {
-    load();
+    load().catch((err: Error) => setNotice({ message: err.message, error: true }));
   }, []);
 
-  async function handleQuickSync() {
+  async function refresh() {
     setSyncing(true);
     setNotice(null);
     try {
-      await apiFetch("/integrations/google/sync", { method: "POST" });
-      await apiFetch("/integrations/deadlines/check", { method: "POST" });
+      const [deadlines, calendar] = await Promise.all([
+        apiFetch<SyncRun>("/integrations/deadlines/check", { method: "POST" }),
+        data?.google_status.connection_status === "connected"
+          ? apiFetch<SyncRun>("/integrations/google/sync", { method: "POST" })
+          : Promise.resolve(null),
+      ]);
       await load();
-      setNotice("Sincronização e verificação de prazos concluídas.");
+      const error = calendar?.error_summary || deadlines.error_summary;
+      setNotice({ message: error || (calendar ? "Agenda e prazos atualizados." : "Prazos atualizados."), error: !!error });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Erro ao sincronizar.");
+      setNotice({ message: err instanceof Error ? err.message : "Erro ao atualizar o resumo.", error: true });
     } finally {
       setSyncing(false);
     }
   }
 
-  const todayLabel = new Intl.DateTimeFormat("pt-BR", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
+  const today = new Intl.DateTimeFormat("pt-BR", {
+    weekday: "long", day: "numeric", month: "long", timeZone: user.timezone,
   }).format(new Date());
+  const firstName = user.display_name.trim().split(/\s+/)[0];
+  const tasks = data ? [...data.overdue_tasks, ...data.upcoming_tasks].slice(0, 8) : [];
+  const connected = data?.google_status.connection_status === "connected";
 
   return (
-    <div className="space-y-8">
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-line">
+    <div className="space-y-5">
+      <header className="dashboard-hero flex flex-wrap items-end justify-between gap-5">
         <div>
-          <p className="text-xs uppercase tracking-[0.16em] text-muted capitalize">
-            {todayLabel}
-          </p>
-          <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-ink mt-1">
-            O que preciso fazer hoje, {user.display_name.split(" ")[0]}?
-          </h1>
+          <p className="text-sm font-medium text-[#e5dbff] first-letter:uppercase">{today}</p>
+          <h1 className="mt-2 text-3xl font-bold sm:text-4xl">Olá, {firstName}</h1>
+          {data && <p className="mt-2 text-sm text-[#e5dbff]">
+            {data.today_events.length === 1 ? "1 compromisso hoje" : `${data.today_events.length} compromissos hoje`}
+            {" · "}
+            {data.weekly_pending === 1 ? "1 tarefa pendente" : `${data.weekly_pending} tarefas pendentes`}
+          </p>}
         </div>
-        <button
-          onClick={handleQuickSync}
-          disabled={syncing}
-          className="inline-flex items-center gap-2 px-4 py-2 border border-line bg-surface text-sm text-ink hover:border-accent transition-colors self-start sm:self-auto"
-        >
-          <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
-          {syncing ? "Sincronizando..." : "Sincronizar agora"}
+        <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing}>
+          <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando…" : "Atualizar"}
         </button>
       </header>
 
-      {notice && (
-        <div className="px-4 py-3 border border-accent/30 bg-accent-soft text-accent text-sm">
-          {notice}
-        </div>
-      )}
-
-      {!data ? (
-        <p className="text-sm text-muted">Carregando resumo acadêmico...</p>
-      ) : (
+      {notice && <p role="status" className={`notice ${notice.error ? "notice-error" : ""}`}>{notice.message}</p>}
+      {!data ? (!notice && <p className="text-sm text-muted">Carregando resumo…</p>) : (
         <>
-          {/* Indicadores semanais */}
-          <section className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="bg-surface border border-line p-4">
-              <p className="text-xs uppercase tracking-wider text-muted">Pendentes</p>
-              <p className="font-editorial text-3xl mt-1">{data.weekly_pending}</p>
-            </div>
-            <div className="bg-surface border border-line p-4">
-              <p className="text-xs uppercase tracking-wider text-muted">Atrasadas</p>
-              <p className={`font-editorial text-3xl mt-1 ${data.overdue_count > 0 ? "text-danger" : ""}`}>
-                {data.overdue_count}
-              </p>
-            </div>
-            <div className="bg-surface border border-line p-4">
-              <p className="text-xs uppercase tracking-wider text-muted">Concluídas (7d)</p>
-              <p className="font-editorial text-3xl mt-1 text-success">{data.weekly_completed}</p>
-            </div>
-            <div className="bg-surface border border-line p-4">
-              <p className="text-xs uppercase tracking-wider text-muted">Google Calendar</p>
-              <p className="text-sm font-medium mt-2 capitalize">
-                {data.google_status.connection_status === "connected" ? (
-                  <span className="text-success">Conectado</span>
-                ) : (
-                  <Link to="/integrations" className="text-accent underline">
-                    {data.google_status.connection_status}
-                  </Link>
-                )}
-              </p>
-            </div>
+          <section aria-label="Resumo de tarefas" className="grid grid-cols-3 gap-2.5 sm:gap-4">
+            {[
+              { label: "Pendentes", value: data.weekly_pending, icon: ListTodo, colors: "" },
+              { label: "Atrasadas", value: data.overdue_count, icon: CircleAlert, colors: "bg-rose-50 text-danger" },
+              { label: "Concluídas (7 dias)", value: data.weekly_completed, icon: CheckCircle2, colors: "bg-emerald-50 text-success" },
+            ].map(({ label, value, icon: Icon, colors }) => (
+              <Link key={label} to="/tasks" className="panel flex min-w-0 flex-col items-start gap-2 p-3 hover:border-accent sm:flex-row sm:items-center sm:gap-3 sm:p-4">
+                <span className={`stat-icon ${colors}`}><Icon size={19} /></span>
+                <div className="min-w-0">
+                  <p className="text-xl font-bold tabular-nums">{value}</p>
+                  <p className="break-words text-xs text-muted sm:text-sm">{label}</p>
+                </div>
+              </Link>
+            ))}
           </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            {/* Coluna esquerda: Atrasadas e próximas tarefas */}
-            <div className="lg:col-span-7 space-y-6">
-              {data.overdue_tasks.length > 0 && (
-                <section>
-                  <h2 className="font-editorial text-xl font-semibold text-danger flex items-center gap-2 mb-3">
-                    <AlertCircle className="w-5 h-5" />
-                    Tarefas atrasadas
-                  </h2>
-                  <div className="divide-y divide-line border-t border-b border-line bg-surface">
-                    {data.overdue_tasks.map((t) => (
-                      <div key={t.id} className="p-4 flex justify-between items-start gap-4">
-                        <div>
-                          <p className="text-sm font-medium text-ink">{t.title}</p>
-                          <p className="text-xs text-muted mt-0.5">
-                            {t.subject?.name || "Sem disciplina"} · {t.priority}
-                          </p>
-                        </div>
-                        <span className="text-xs text-danger whitespace-nowrap">
-                          {formatDateTime(t.due_at)}
-                        </span>
+          <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_1fr]">
+            <section className="panel min-w-0 p-4 sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="section-heading">Próximos prazos</h2>
+                <Link to="/tasks" className="inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Ver tarefas <ArrowUpRight size={15} /></Link>
+              </div>
+              {tasks.length === 0 ? <p className="rounded-xl bg-paper p-4 text-sm text-muted">Nenhuma tarefa pendente.</p> : (
+                <ul className="divide-y divide-line">
+                  {tasks.map((task) => {
+                    const overdue = data.overdue_tasks.some((item) => item.id === task.id);
+                    return <li key={task.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-3 text-sm">
+                      <div className="min-w-0">
+                        <p className="break-words font-semibold">{task.title}</p>
+                        <p className="mt-1 text-xs text-muted">{task.subject?.name || "Sem disciplina"} · {priorities[task.priority]}</p>
                       </div>
-                    ))}
-                  </div>
-                </section>
+                      <span className={`text-xs ${overdue ? "font-semibold text-danger" : "text-muted"}`}>{overdue ? "Atrasada · " : ""}{formatDateTime(task.due_at)}</span>
+                    </li>;
+                  })}
+                </ul>
               )}
+            </section>
 
-              <section>
-                <div className="flex items-center justify-between mb-3">
-                  <h2 className="font-editorial text-xl font-semibold">Próximos prazos</h2>
-                  <Link to="/tasks" className="text-xs text-accent hover:underline">
-                    Ver todas
-                  </Link>
-                </div>
-                {data.upcoming_tasks.length === 0 ? (
-                  <div className="p-6 border border-line bg-surface text-sm text-muted flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-success" />
-                    Nenhuma tarefa pendente no momento.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-line border-t border-b border-line bg-surface">
-                    {data.upcoming_tasks.map((t) => (
-                      <div key={t.id} className="p-4 flex justify-between items-start gap-4">
-                        <div>
-                          <p className="text-sm font-medium text-ink">{t.title}</p>
-                          <p className="text-xs text-muted mt-0.5">
-                            {t.subject?.name || "Geral"} · prioridade {t.priority}
-                            {t.sync_due_to_google ? " · Google Sync" : ""}
-                          </p>
-                        </div>
-                        <span className="text-xs text-muted whitespace-nowrap flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5" />
-                          {formatDateTime(t.due_at)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </div>
-
-            {/* Coluna direita: Agenda de hoje */}
-            <div className="lg:col-span-5">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-editorial text-xl font-semibold flex items-center gap-2">
-                  <Calendar className="w-5 h-5 text-accent" />
-                  Agenda de hoje
-                </h2>
-                <Link to="/calendar" className="text-xs text-accent hover:underline">
-                  Abrir calendário
-                </Link>
+            <section className="panel min-w-0 p-4 sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="section-heading">Agenda de hoje</h2>
+                <Link to="/calendar" className="inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Abrir agenda <ArrowUpRight size={15} /></Link>
               </div>
               {data.today_events.length === 0 ? (
-                <div className="p-6 border border-line bg-surface text-sm text-muted">
-                  Nenhum compromisso agendado para hoje.
-                </div>
+                <p className="flex items-center gap-2 rounded-xl bg-paper p-4 text-sm text-muted"><CalendarDays size={17} /> Nenhum compromisso para hoje.</p>
               ) : (
-                <div className="divide-y divide-line border-t border-b border-line bg-surface">
-                  {data.today_events.map((ev) => (
-                    <div key={ev.id} className="p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-medium">{ev.title}</p>
-                        <span className="text-[11px] uppercase tracking-wider px-2 py-0.5 bg-paper border border-line text-muted">
-                          {ev.origin}
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted mt-1">
-                        {ev.all_day ? "Dia inteiro" : formatDateTime(ev.start_at)}
-                        {ev.location ? ` · ${ev.location}` : ""}
-                      </p>
+                <ul className="divide-y divide-line">
+                  {data.today_events.map((event) => <li key={event.id} className="flex items-start gap-3 py-3">
+                    <span className="w-[72px] shrink-0 rounded-lg bg-accent-soft px-1.5 py-1 text-center text-xs font-semibold text-accent">
+                      {event.all_day ? "Dia inteiro" : event.start_at ? time.format(new Date(event.start_at)) : "Sem hora"}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold">{event.title}</p>
+                      {event.location && <p className="mt-1 break-words text-xs text-muted">{event.location}</p>}
                     </div>
-                  ))}
-                </div>
+                  </li>)}
+                </ul>
               )}
-            </div>
+              <Link to="/integrations" className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-muted hover:text-accent">
+                <span className={`h-2 w-2 rounded-full ${connected ? "bg-success" : "bg-muted"}`} /> Google Calendar {connected ? "conectado" : "desconectado"}
+              </Link>
+            </section>
           </div>
         </>
       )}
