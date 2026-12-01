@@ -83,7 +83,7 @@ flowchart LR
    - **Login inicial:** `estudante@uniflow.local` / **Senha:** `uniflow123`
 
 4. ***(Opcional)* Ativar Google Calendar e Webhook de alertas:**
-   Edite `backend/.env` preenchendo `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (do Google Cloud Console, com URI de redirecionamento `http://localhost:8000/api/v1/integrations/google/callback`) e/ou `ALERT_WEBHOOK_URL` (Webhook do Discord) e reinicie o script.
+   Abra **Integrações → Google Calendar → Configurar o Google Calendar**. O guia mostra o endereço de redirecionamento para copiar. Para alertas externos da conta inicial, configure `ALERT_WEBHOOK_URL` em `backend/.env` e reinicie o app.
 
 5. **Executar os testes automatizados:**
    ```bash
@@ -93,6 +93,22 @@ flowchart LR
    ```
 
 ---
+
+### Google Calendar para uso pessoal ou convidados
+
+- **Uma conta Google.** Num projeto novo, o Google oferece o [modo Pessoal](https://support.google.com/cloud/answer/15544987). Só a conta Google criadora pode conectar o app. Esse modo dispensa verificação OAuth e não tem a expiração de sete dias do Testing. Um projeto externo existente não pode ser convertido em Pessoal.
+- **Convidados na mesma instalação.** Um cliente OAuth do tipo **Aplicativo da Web** é compartilhado pela instalação. Cada convidado entra em uma conta própria do UniFlow e autoriza o próprio Google. Em **Externo → Testing**, adicione os e-mails Google dos convidados em **Usuários de teste**. Para acesso ao Calendar, a autorização de teste expira após sete dias. A publicação aberta é uma etapa separada e pode exigir a verificação de escopos. [Público do aplicativo](https://support.google.com/cloud/answer/15549945) · [Verificação de escopos sensíveis](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+- **Sem cobrança.** Mantenha a Calendar API na modalidade **Standard**. [Cotas e modalidades da Calendar API](https://developers.google.com/workspace/calendar/api/guides/quotas)
+
+Habilite a Google Calendar API no projeto e registre o endereço exato mostrado pelo UniFlow. No ambiente local padrão, é `http://localhost:8000/api/v1/integrations/google/callback`. Baixe o JSON do cliente e salve em `backend/google-oauth-client.json`, com `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` vazios no `backend/.env`. Se os dois valores estiverem preenchidos no `.env`, eles têm prioridade. Reinicie o app e clique em **Conectar Google**. Guarde o arquivo JSON apenas no servidor local. [OAuth para aplicações web](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+Para criar uma conta local para um convidado, execute no terminal, a partir da raiz:
+
+```bash
+backend/.venv/bin/python backend/scripts/create_admin.py --new-user pessoa@example.com --name "Pessoa"
+```
+
+O script pede a senha no terminal. O login do UniFlow e a autorização do Google acontecem em etapas distintas. Para hospedar a instalação e permitir acesso de outros computadores, configure HTTPS, o endereço público de redirecionamento e uma senha exclusiva para a conta inicial.
 
 ## 5. Demonstração (Resultados)
 
