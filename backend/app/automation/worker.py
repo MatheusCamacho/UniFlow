@@ -7,10 +7,10 @@ from sqlalchemy import text
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
-from app.integrations.google_calendar import sync_google_calendar
+from app.integrations.google_calendar import PRIMARY_CALENDAR, sync_google_calendar
 from app.integrations.ical_sync import sync_ics_url_source
 from app.integrations.notifier import evaluate_deadlines_and_notify
-from app.models.entities import CalendarSource, User
+from app.models.entities import CalendarConnection, CalendarSource, User
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,7 +41,17 @@ def _run_with_advisory_lock(lock_id: int, job_name: str, fn) -> None:
 
 def job_sync_google() -> None:
     def _execute(db):
-        users = db.query(User).filter(User.is_active.is_(True)).all()
+        users = (
+            db.query(User)
+            .join(CalendarConnection, CalendarConnection.user_id == User.id)
+            .filter(
+                User.is_active.is_(True),
+                CalendarConnection.provider == "google",
+                CalendarConnection.calendar_id == PRIMARY_CALENDAR,
+                CalendarConnection.connection_status == "connected",
+            )
+            .all()
+        )
         for user in users:
             run = sync_google_calendar(db, user.id, trigger="scheduled")
             logger.info(

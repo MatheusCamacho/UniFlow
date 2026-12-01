@@ -1,12 +1,13 @@
-from datetime import timedelta
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
-from app.integrations.google_calendar import is_google_configured
-from app.models.entities import CalendarConnection, CalendarEvent, Notification, Task, User
+from app.integrations.google_calendar import google_connection, is_google_configured
+from app.models.entities import CalendarEvent, Notification, Task, User
 from app.schemas.dto import DashboardOut, GoogleStatusOut
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
@@ -15,8 +16,14 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 @router.get("", response_model=DashboardOut)
 def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     now = utcnow()
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    day_end = day_start + timedelta(days=1)
+    try:
+        local_zone = ZoneInfo(user.timezone)
+    except (ValueError, ZoneInfoNotFoundError):
+        local_zone = timezone.utc
+    local_start = now.astimezone(local_zone).replace(hour=0, minute=0, second=0, microsecond=0)
+    local_date = local_start.date()
+    day_start = local_start.astimezone(timezone.utc)
+    day_end = (local_start + timedelta(days=1)).astimezone(timezone.utc)
     week_ago = now - timedelta(days=7)
 
     all_events = (
@@ -28,8 +35,14 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
     today_events = [
         ev
         for ev in all_events
-        if (ev.start_at and day_start <= ensure_utc(ev.start_at) < day_end)
-        or (ev.all_day and ev.start_date == now.date())
+        if (
+            ev.all_day and ev.start_date and ev.start_date <= local_date
+            and (ev.end_date > local_date if ev.end_date else ev.start_date == local_date)
+        )
+        or (
+            not ev.all_day and ev.start_at and ensure_utc(ev.start_at) < day_end
+            and (ensure_utc(ev.start_at) >= day_start or (ev.end_at and ensure_utc(ev.end_at) > day_start))
+        )
     ]
     today_events.sort(key=lambda e: ensure_utc(e.start_at) or day_start)
 
@@ -58,11 +71,7 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
     )
     weekly_pending = sum(1 for t in all_tasks if t.status != "completed")
 
-    conn = (
-        db.query(CalendarConnection)
-        .filter(CalendarConnection.user_id == user.id, CalendarConnection.provider == "google")
-        .first()
-    )
+    conn = google_connection(db, user.id)
     google_status = (
         GoogleStatusOut(
             configured=is_google_configured(),

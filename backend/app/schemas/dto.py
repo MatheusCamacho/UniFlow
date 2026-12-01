@@ -1,6 +1,8 @@
 from datetime import date, datetime
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+
+from app.db.base import ensure_utc
 
 
 class ORMModel(BaseModel):
@@ -139,6 +141,14 @@ class EventUpdate(BaseModel):
     sync_to_google: bool | None = None
 
 
+class EventGoogleSyncOut(BaseModel):
+    status: Literal["synced", "pending", "paused"]
+    calendar_id: str
+    connection_status: str
+    last_synced_at: datetime | None = None
+    is_linked: bool
+
+
 class EventOut(ORMModel):
     id: str
     subject_id: str | None
@@ -157,6 +167,11 @@ class EventOut(ORMModel):
     sync_to_google: bool
     is_read_only: bool
     subject: SubjectOut | None = None
+    google_sync: EventGoogleSyncOut | None = None
+
+    @field_serializer("start_at", "end_at")
+    def serialize_timed_event(self, value: datetime | None) -> datetime | None:
+        return ensure_utc(value)
 
 
 # --- Integrations & Sync ---
@@ -181,6 +196,26 @@ class GoogleStatusOut(BaseModel):
     calendar_id: str | None = None
     last_synced_at: datetime | None = None
     last_error: str | None = None
+
+
+class GoogleSetupOut(BaseModel):
+    redirect_uri: str
+    setup_error: str | None = None
+
+
+class GoogleCalendarCreate(BaseModel):
+    calendar_id: str = Field(min_length=1, max_length=255)
+
+    @field_validator("calendar_id", mode="before")
+    @classmethod
+    def trim_calendar_id(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class GoogleCalendarOut(ORMModel):
+    id: str
+    calendar_id: str
+    last_error: str | None
 
 
 class SyncRunOut(ORMModel):

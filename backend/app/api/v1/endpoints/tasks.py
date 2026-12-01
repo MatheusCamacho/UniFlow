@@ -2,7 +2,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_owned_subject
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
 from app.models.entities import CalendarEvent, Task, User
@@ -84,6 +84,7 @@ def create_task(
     db: Session = Depends(get_db),
 ):
     data = payload.model_dump()
+    require_owned_subject(db, user.id, payload.subject_id)
     data['due_at'] = ensure_utc(data.get('due_at'))
     task = Task(user_id=user.id, **data)
     if task.status == "completed":
@@ -113,6 +114,7 @@ def update_task(
         raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
 
     updates = payload.model_dump(exclude_unset=True)
+    require_owned_subject(db, user.id, updates.get("subject_id"))
     if 'due_at' in updates:
         updates['due_at'] = ensure_utc(updates['due_at'])
     for field, value in updates.items():

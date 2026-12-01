@@ -1,4 +1,6 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
+from threading import Lock
+from uuid import NAMESPACE_URL, uuid5
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
@@ -9,21 +11,29 @@ from app.core.security import encrypt_secret, generate_token
 from app.db.base import utcnow
 from app.db.session import get_db
 from app.integrations.google_calendar import (
+    PRIMARY_CALENDAR,
+    additional_google_calendars,
     build_google_auth_url,
     exchange_code_for_tokens,
+    google_connection,
     is_google_configured,
     sync_google_calendar,
+    validate_google_calendar_access,
 )
+from app.integrations.http_client import ExternalServiceError
 from app.integrations.ical_sync import (
     import_ics_content,
     sync_ics_url_source,
     validate_public_ics_url,
 )
 from app.integrations.notifier import evaluate_deadlines_and_notify
-from app.models.entities import CalendarConnection, CalendarSource, SyncRun, User
+from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, ExternalEventMapping, SyncRun, User
 from app.schemas.dto import (
     CalendarSourceCreate,
     CalendarSourceOut,
+    GoogleCalendarCreate,
+    GoogleCalendarOut,
+    GoogleSetupOut,
     GoogleStatusOut,
     SyncRunOut,
 )
@@ -31,16 +41,13 @@ from app.schemas.dto import (
 router = APIRouter(prefix="/integrations", tags=["Integrações e Automação"])
 
 # Estado OAuth em memória (para uso pessoal/single-instance)
-_oauth_states: dict[str, str] = {}
+_oauth_states: dict[str, tuple[str, datetime]] = {}
+_oauth_states_lock = Lock()
 
 
 @router.get("/google/status", response_model=GoogleStatusOut)
 def google_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    conn = (
-        db.query(CalendarConnection)
-        .filter(CalendarConnection.user_id == user.id, CalendarConnection.provider == "google")
-        .first()
-    )
+    conn = google_connection(db, user.id)
     if not conn:
         return GoogleStatusOut(configured=is_google_configured(), connection_status="disconnected")
     return GoogleStatusOut(
@@ -53,56 +60,125 @@ def google_status(user: User = Depends(get_current_user), db: Session = Depends(
     )
 
 
+@router.get("/google/setup", response_model=GoogleSetupOut)
+def google_setup(user: User = Depends(get_current_user)):
+    settings = get_settings()
+    return GoogleSetupOut(redirect_uri=settings.google_redirect_uri, setup_error=settings.google_setup_error)
+
+
+@router.get("/google/calendars", response_model=list[GoogleCalendarOut])
+def list_google_calendars(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return additional_google_calendars(db, user.id)
+
+
+@router.post("/google/calendars", response_model=GoogleCalendarOut, status_code=status.HTTP_201_CREATED)
+def add_google_calendar(
+    payload: GoogleCalendarCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    calendar_id = payload.calendar_id
+    if calendar_id.lower() == PRIMARY_CALENDAR:
+        raise HTTPException(400, "O calendário principal já está incluído na sincronização.")
+
+    conn = google_connection(db, user.id)
+    if conn is None or conn.connection_status != "connected":
+        raise HTTPException(409, "Conecte sua conta Google antes de adicionar outro calendário.")
+    try:
+        validate_google_calendar_access(conn, calendar_id)
+    except ExternalServiceError as exc:
+        if exc.status_code == 401:
+            conn.connection_status = "needs_reauth"
+            conn.last_error = str(exc)
+            db.commit()
+        raise HTTPException(422 if exc.status_code in (403, 404) else 502, str(exc)) from exc
+
+    source_id = str(uuid5(NAMESPACE_URL, f"uniflow:google-calendar:{user.id}:{calendar_id}"))
+    calendar = db.get(CalendarConnection, source_id)
+    if not calendar:
+        calendar = CalendarConnection(id=source_id, user_id=user.id, provider="google", calendar_id=calendar_id)
+        db.add(calendar)
+    calendar.connection_status = "connected"
+    calendar.last_error = None
+    db.commit()
+    db.refresh(calendar)
+    return calendar
+
+
+@router.delete("/google/calendars/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_google_calendar(source_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    calendar = db.get(CalendarConnection, source_id)
+    if (
+        not calendar or calendar.user_id != user.id or calendar.provider != "google"
+        or calendar.calendar_id == PRIMARY_CALENDAR
+    ):
+        raise HTTPException(404, "Calendário adicional não encontrado.")
+    calendar.connection_status = "disconnected"
+    calendar.sync_token = None
+    for event in (
+        db.query(CalendarEvent)
+        .join(ExternalEventMapping, ExternalEventMapping.calendar_event_id == CalendarEvent.id)
+        .filter(ExternalEventMapping.calendar_connection_id == calendar.id, CalendarEvent.deleted_at.is_(None))
+        .all()
+    ):
+        event.deleted_at = utcnow()
+    db.commit()
+
+
 @router.get("/google/connect")
 def google_connect(user: User = Depends(get_current_user)):
     if not is_google_configured():
         raise HTTPException(
             status_code=400,
-            detail="Configure GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no arquivo .env.",
+            detail=get_settings().google_setup_error or "Configure as credenciais no guia de Integrações.",
         )
     state = generate_token(24)
-    _oauth_states[state] = user.id
+    now = utcnow()
+    with _oauth_states_lock:
+        for expired in [key for key, (_, expiry) in _oauth_states.items() if expiry <= now]:
+            del _oauth_states[expired]
+        _oauth_states[state] = (user.id, now + timedelta(minutes=10))
     return {"auth_url": build_google_auth_url(state)}
 
 
 @router.get("/google/callback")
 def google_callback(code: str | None = None, state: str | None = None, error: str | None = None, db: Session = Depends(get_db)):
     settings = get_settings()
-    if error or not code or not state or state not in _oauth_states:
+    with _oauth_states_lock:
+        attempt = _oauth_states.pop(state, None) if state else None
+    if not attempt or attempt[1] <= utcnow():
+        return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=expired")
+    if error or not code:
+        result = "denied" if error == "access_denied" else "error"
+        return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google={result}")
+    user_id = attempt[0]
+
+    try:
+        tokens = exchange_code_for_tokens(code)
+    except ExternalServiceError:
         return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=error")
+    if not tokens.get("refresh_token"):
+        return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=no_refresh_token")
 
-    user_id = _oauth_states.pop(state)
-    tokens = exchange_code_for_tokens(code)
-
-    conn = (
-        db.query(CalendarConnection)
-        .filter(CalendarConnection.user_id == user_id, CalendarConnection.provider == "google")
-        .first()
-    )
+    conn = google_connection(db, user_id)
     if not conn:
-        conn = CalendarConnection(user_id=user_id, provider="google", calendar_id="primary")
+        conn = CalendarConnection(user_id=user_id, provider="google", calendar_id=PRIMARY_CALENDAR)
         db.add(conn)
 
     conn.access_token_encrypted = encrypt_secret(tokens["access_token"])
-    if tokens.get("refresh_token"):
-        conn.refresh_token_encrypted = encrypt_secret(tokens["refresh_token"])
+    conn.refresh_token_encrypted = encrypt_secret(tokens["refresh_token"])
     conn.token_expires_at = utcnow() + timedelta(seconds=int(tokens.get("expires_in", 3500)) - 60)
     conn.connection_status = "connected"
     conn.last_error = None
     db.commit()
 
     # Executa sincronização inicial imediatamente após conectar
-    sync_google_calendar(db, user_id, trigger="manual")
-    return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=connected")
+    run = sync_google_calendar(db, user_id, trigger="manual")
+    result = "connected" if run.status == "completed" else "sync_error"
+    return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google={result}")
 
 
 @router.post("/google/disconnect", status_code=status.HTTP_204_NO_CONTENT)
 def google_disconnect(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    conn = (
-        db.query(CalendarConnection)
-        .filter(CalendarConnection.user_id == user.id, CalendarConnection.provider == "google")
-        .first()
-    )
+    conn = google_connection(db, user.id)
     if conn:
         conn.access_token_encrypted = None
         conn.refresh_token_encrypted = None

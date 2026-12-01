@@ -4,6 +4,7 @@ backend/.env
 frontend/.env
 .env.local
 .env.*.local
+google-oauth-client.json
 
 # Banco de dados local SQLite
 *.db

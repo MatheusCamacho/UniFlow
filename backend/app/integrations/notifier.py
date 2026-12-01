@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import utcnow
 from app.integrations.http_client import request_with_retry
-from app.models.entities import Notification, SyncRun, Task
+from app.models.entities import Notification, SyncRun, Task, User
 
 logger = logging.getLogger("uniflow.notifier")
 
@@ -44,6 +44,10 @@ def evaluate_deadlines_and_notify(
     try:
         now = utcnow()
         today_key = now.strftime("%Y-%m-%d")
+        settings = get_settings()
+        webhook_owner = bool(settings.alert_webhook_url.strip()) and db.query(User.id).filter_by(
+            id=user_id, email=settings.admin_email.strip().lower(),
+        ).first() is not None
 
         tasks = (
             db.query(Task)
@@ -98,7 +102,7 @@ def evaluate_deadlines_and_notify(
                 run.items_unchanged += 1
                 continue
 
-            webhook_ok = _send_external_webhook(title, body)
+            webhook_ok = webhook_owner and _send_external_webhook(title, body)
             db.add(
                 Notification(
                     user_id=user_id,

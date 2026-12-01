@@ -1,14 +1,25 @@
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone
+import json
+from urllib.parse import parse_qs, urlsplit
+from fastapi import HTTPException
+from httpx import Response
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.api.v1.endpoints.dashboard import get_dashboard
+from app.api.v1.endpoints.events import create_event, list_events, update_event
+from app.api.v1.endpoints import integrations
+from app.api.v1.endpoints.integrations import add_google_calendar, remove_google_calendar, trigger_google_sync
+from app.api.v1.endpoints.tasks import create_task
+from app.core.config import Settings
 from app.core.security import decrypt_secret, encrypt_secret, hash_password, verify_password
 from app.db.base import Base, utcnow
 from app.integrations.google_calendar import compute_event_hash, sync_google_calendar
 from app.integrations.ical_sync import import_ics_content, validate_public_ics_url
 from app.integrations.notifier import evaluate_deadlines_and_notify
-from app.models.entities import CalendarEvent, CalendarSource, Notification, Task, User
+from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, Notification, Subject, Task, User
+from app.schemas.dto import EventCreate, EventUpdate, GoogleCalendarCreate, TaskCreate
 
 
 @pytest.fixture()
@@ -45,6 +56,92 @@ def test_security_password_and_encryption():
     encrypted = encrypt_secret(token)
     assert encrypted != token
     assert decrypt_secret(encrypted) == token
+
+
+def test_google_web_client_file_and_redirect_validation(tmp_path):
+    redirect = "http://localhost:8000/api/v1/integrations/google/callback"
+    path = tmp_path / "google-oauth-client.json"
+    path.write_text(json.dumps({"web": {
+        "client_id": "file-client", "client_secret": "secret-in-file", "redirect_uris": [redirect],
+    }}), encoding="utf-8")
+    settings = Settings(_env_file=None, google_client_id="seu_google_client_id",
+        google_client_secret="seu_google_client_secret", google_redirect_uri=redirect)
+    settings.load_google_oauth_file(path)
+    assert settings.google_client_id == "file-client"
+    assert settings.google_client_secret == "secret-in-file"
+
+    direct = Settings(_env_file=None, google_client_id="env-client", google_client_secret="secret-from-env")
+    direct.load_google_oauth_file(path)
+    assert direct.google_client_id == "env-client"
+
+    invalid = Settings(_env_file=None, google_client_id="", google_client_secret="",
+        google_redirect_uri=redirect.replace("localhost", "127.0.0.1"))
+    invalid.load_google_oauth_file(path)
+    assert not invalid.google_client_id
+    assert "redirecionamento" in invalid.google_setup_error
+    assert "secret-in-file" not in invalid.google_setup_error
+
+
+def test_google_oauth_state_expires_and_cannot_be_reused(db_session, demo_user, monkeypatch):
+    now = utcnow()
+    monkeypatch.setattr(integrations, "utcnow", lambda: now)
+    monkeypatch.setattr(integrations, "is_google_configured", lambda: True)
+    monkeypatch.setattr(integrations, "_oauth_states", {})
+    monkeypatch.setattr(integrations, "exchange_code_for_tokens", lambda _: pytest.fail("Tentativa inválida chegou ao Google."))
+
+    def state():
+        return parse_qs(urlsplit(integrations.google_connect(user=demo_user)["auth_url"]).query)["state"][0]
+
+    old = state()
+    now += timedelta(minutes=11)
+    expired = integrations.google_callback(code="code", state=old, db=db_session)
+    assert expired.headers["location"].endswith("google=expired")
+    current = state()
+    denied = integrations.google_callback(state=current, error="access_denied", db=db_session)
+    assert denied.headers["location"].endswith("google=denied")
+    replay = integrations.google_callback(code="code", state=current, db=db_session)
+    assert replay.headers["location"].endswith("google=expired")
+
+
+def test_local_accounts_cannot_reference_another_accounts_subject(db_session, demo_user):
+    owner = User(email="outro@example.com", display_name="Outra pessoa", password_hash="unused")
+    db_session.add(owner)
+    db_session.flush()
+    subject = Subject(user_id=owner.id, name="Disciplina privada")
+    db_session.add(subject)
+    db_session.commit()
+
+    for create, payload in (
+        (create_event, EventCreate(title="Evento", subject_id=subject.id)),
+        (create_task, TaskCreate(title="Tarefa", subject_id=subject.id)),
+    ):
+        with pytest.raises(HTTPException) as error:
+            create(payload, user=demo_user, db=db_session)
+        assert error.value.status_code == 404
+
+
+def test_shared_webhook_only_receives_the_initial_accounts_alerts(db_session, demo_user, monkeypatch):
+    owner = User(email="dono@example.com", display_name="Dono", password_hash="unused")
+    db_session.add(owner)
+    db_session.flush()
+    db_session.add_all([
+        Task(user_id=demo_user.id, title="Entrega do convidado", due_at=utcnow() - timedelta(hours=1)),
+        Task(user_id=owner.id, title="Entrega do dono", due_at=utcnow() - timedelta(hours=1)),
+    ])
+    db_session.commit()
+    config = Settings(_env_file=None, alert_webhook_url="https://example.com/webhook", admin_email=owner.email)
+    monkeypatch.setattr("app.integrations.notifier.get_settings", lambda: config)
+    sent = []
+
+    def send(title, body):
+        sent.append(title)
+        return True
+
+    monkeypatch.setattr("app.integrations.notifier._send_external_webhook", send)
+    evaluate_deadlines_and_notify(db_session, demo_user.id)
+    evaluate_deadlines_and_notify(db_session, owner.id)
+    assert sent == ["Tarefa atrasada: Entrega do dono"]
+    assert db_session.query(Notification).count() == 2
 
 
 def test_ssrf_blocks_private_and_loopback():
@@ -137,3 +234,204 @@ def test_event_hash_detects_change():
     ev.title = "Aula 1 — Sala alterada"
     h2 = compute_event_hash(ev)
     assert h1 != h2
+
+
+def test_dashboard_groups_events_by_local_day(db_session, demo_user, monkeypatch):
+    now = datetime(2026, 12, 4, 1, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.api.v1.endpoints.dashboard.utcnow", lambda: now)
+    demo_user.timezone = "America/Sao_Paulo"
+    db_session.add_all([
+        CalendarEvent(user_id=demo_user.id, title="À noite", start_at=now),
+        CalendarEvent(user_id=demo_user.id, title="Próximo dia local", start_at=now + timedelta(hours=2)),
+        CalendarEvent(
+            user_id=demo_user.id, title="Evento de vários dias", all_day=True,
+            start_date=date(2026, 12, 2), end_date=date(2026, 12, 4),
+        ),
+    ])
+    db_session.commit()
+    result = get_dashboard(user=demo_user, db=db_session)
+    assert {event.title for event in result.today_events} == {"À noite", "Evento de vários dias"}
+
+
+@pytest.fixture()
+def google_connection(db_session, demo_user):
+    conn = CalendarConnection(
+        user_id=demo_user.id,
+        connection_status="connected",
+        access_token_encrypted=encrypt_secret("access-for-test"),
+        refresh_token_encrypted=encrypt_secret("refresh-for-test"),
+        token_expires_at=utcnow() + timedelta(hours=1),
+    )
+    db_session.add(conn)
+    db_session.commit()
+    return conn
+
+
+def test_google_sync_exports_and_imports_without_duplicates(db_session, demo_user, google_connection, monkeypatch):
+    now = utcnow() + timedelta(days=1)
+    local = create_event(
+        EventCreate(title="Prova criada no UniFlow", start_at=now, end_at=now + timedelta(hours=1), sync_to_google=True),
+        user=demo_user,
+        db=db_session,
+    )
+    google_events = {
+        "google-event": {
+            "id": "google-event",
+            "summary": "Aula criada no Google",
+            "start": {"date": now.date().isoformat()},
+            "end": {"date": (now + timedelta(days=1)).date().isoformat()},
+        },
+    }
+    calls = []
+
+    def request(method, url, *, headers, params=None, json_body=None):
+        calls.append(method)
+        assert headers == {"Authorization": "Bearer access-for-test"}
+        if method == "POST":
+            # Simula o Google gravando a primeira tentativa e a resposta se perdendo.
+            assert json_body["summary"] == local.title
+            assert json_body["id"] == local.id.replace("-", "")
+            google_events[json_body["id"]] = json_body
+            return Response(409)
+        if method == "PATCH":
+            event_id = url.rsplit("/", 1)[-1]
+            google_events[event_id].update(json_body)
+            return Response(200, json=google_events[event_id])
+        if params is None:
+            return Response(200, json=google_events[url.rsplit("/", 1)[-1]])
+        if calls.count("GET") == 2:
+            assert "timeMin" in params
+        else:
+            assert params["syncToken"] == "next"
+            assert "timeMin" not in params
+        return Response(200, json={"items": list(google_events.values()), "nextSyncToken": "next"})
+
+    monkeypatch.setattr("app.integrations.google_calendar.request_with_retry", request)
+
+    first = trigger_google_sync(user=demo_user, db=db_session)
+    second = trigger_google_sync(user=demo_user, db=db_session)
+
+    assert first.status == second.status == "completed"
+    assert first.items_created == 2
+    assert second.items_created == 0
+    assert calls == ["POST", "GET", "PATCH", "GET", "GET"]
+    assert len(google_events) == 2
+    events = list_events(user=demo_user, db=db_session)
+    assert {(event.title, event.origin) for event in events} == {
+        ("Prova criada no UniFlow", "uniflow"),
+        ("Aula criada no Google", "google"),
+    }
+    assert next(event for event in events if event.origin == "google").all_day
+
+
+def test_google_sync_stops_when_renewed_token_is_rejected(db_session, demo_user, google_connection, monkeypatch):
+    auth_headers = []
+
+    def request(method, url, **kwargs):
+        if method == "POST":
+            assert kwargs["data"]["refresh_token"] == "refresh-for-test"
+            return Response(200, json={"access_token": "renewed"})
+        auth_headers.append(kwargs["headers"]["Authorization"])
+        return Response(401)
+
+    monkeypatch.setattr("app.integrations.google_calendar.request_with_retry", request)
+    run = trigger_google_sync(user=demo_user, db=db_session)
+
+    assert auth_headers == ["Bearer access-for-test", "Bearer renewed"]
+    assert run.status == "failed"
+    assert google_connection.connection_status == "needs_reauth"
+    assert google_connection.last_error == run.error_summary
+
+
+def test_edited_event_stays_pending_until_google_accepts_it(db_session, demo_user, google_connection, monkeypatch):
+    start = utcnow() + timedelta(days=1)
+    local = create_event(
+        EventCreate(title="Prova", start_at=start, end_at=start + timedelta(hours=1), sync_to_google=True),
+        user=demo_user, db=db_session,
+    )
+    remote = {}
+    reject_update = True
+
+    def request(method, url, *, headers, params=None, json_body=None):
+        if method == "POST":
+            remote.update(json_body)
+            return Response(200, json=remote)
+        if method == "PATCH":
+            assert url.endswith(remote["id"])
+            assert json_body["start"] == {"date": "2027-04-05", "dateTime": None, "timeZone": None}
+            assert json_body["end"]["date"] == "2027-04-07"
+            if reject_update:
+                return Response(503)
+            remote.update(json_body)
+            return Response(200, json=remote)
+        return Response(200, json={"items": [remote], "nextSyncToken": "cursor"})
+
+    monkeypatch.setattr("app.integrations.google_calendar.request_with_retry", request)
+    assert local.google_sync.status == "pending"
+    assert trigger_google_sync(user=demo_user, db=db_session).status == "completed"
+    original = list_events(user=demo_user, db=db_session)[0]
+    assert original.google_sync.status == "synced"
+    assert original.google_sync.last_synced_at
+
+    updated = update_event(
+        local.id,
+        EventUpdate(title="Prova remarcada", all_day=True, start_date=date(2027, 4, 5), end_date=date(2027, 4, 7)),
+        user=demo_user, db=db_session,
+    )
+    assert updated.start_at is None and updated.end_at is None
+    assert updated.google_sync.status == "pending"
+    assert updated.google_sync.last_synced_at == original.google_sync.last_synced_at
+    assert trigger_google_sync(user=demo_user, db=db_session).status == "failed"
+    pending = list_events(user=demo_user, db=db_session)[0]
+    assert pending.title == "Prova remarcada"
+    assert pending.google_sync.status == "pending"
+    assert remote["summary"] == "Prova"
+
+    reject_update = False
+    assert trigger_google_sync(user=demo_user, db=db_session).status == "completed"
+    synced = list_events(user=demo_user, db=db_session)[0]
+    assert synced.google_sync.status == "synced"
+    assert synced.google_sync.last_synced_at > original.google_sync.last_synced_at
+    assert remote["summary"] == "Prova remarcada"
+
+
+def test_additional_google_calendar_imports_events_without_affecting_primary(
+    db_session, demo_user, google_connection, monkeypatch,
+):
+    calendar_id = "turma#1@group.calendar.google.com"
+    extra_cursors = []
+    remote_event = {
+        "id": "same-id",
+        "summary": "Aula no calendário adicional",
+        "start": {"date": "2026-12-03"},
+        "end": {"date": "2026-12-04"},
+    }
+
+    def request(method, url, *, params, headers):
+        assert method == "GET"
+        if url.endswith("/primary/events"):
+            assert params.get("syncToken") in (None, "primary-cursor")
+            primary = {**remote_event, "summary": "Evento no calendário principal"}
+            return Response(200, json={"items": [primary], "nextSyncToken": "primary-cursor"})
+        assert url.endswith("/turma%231%40group.calendar.google.com/events")
+        if params.get("fields") == "kind":
+            return Response(200, json={"kind": "calendar#events"})
+        extra_cursors.append(params.get("syncToken"))
+        return Response(200, json={"items": [remote_event], "nextSyncToken": "extra-cursor"})
+
+    monkeypatch.setattr("app.integrations.google_calendar.request_with_retry", request)
+    calendar = add_google_calendar(GoogleCalendarCreate(calendar_id=calendar_id), user=demo_user, db=db_session)
+
+    for _ in range(2):
+        assert trigger_google_sync(user=demo_user, db=db_session).status == "completed"
+    events = list_events(user=demo_user, db=db_session)
+    assert extra_cursors == [None, "extra-cursor"]
+    assert {(event.title, event.is_read_only) for event in events} == {
+        ("Aula no calendário adicional", True),
+        ("Evento no calendário principal", False),
+    }
+
+    remove_google_calendar(calendar.id, user=demo_user, db=db_session)
+    assert trigger_google_sync(user=demo_user, db=db_session).status == "completed"
+    assert extra_cursors == [None, "extra-cursor"]
+    assert [event.title for event in list_events(user=demo_user, db=db_session)] == ["Evento no calendário principal"]

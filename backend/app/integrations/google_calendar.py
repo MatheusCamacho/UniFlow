@@ -2,7 +2,8 @@ from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import logging
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
+from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -21,6 +22,7 @@ logger = logging.getLogger("uniflow.google")
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3"
+PRIMARY_CALENDAR = "primary"
 
 
 def is_google_configured() -> bool:
@@ -69,12 +71,9 @@ def exchange_code_for_tokens(code: str) -> dict:
     return response.json()
 
 
-def _refresh_access_token(db: Session, conn: CalendarConnection) -> str:
+def _refresh_access_token(conn: CalendarConnection) -> str:
     """Renova o access_token usando o refresh_token cifrado no banco."""
     if not conn.refresh_token_encrypted:
-        conn.connection_status = "needs_reauth"
-        conn.last_error = "Refresh token ausente. Reconecte a conta Google."
-        db.commit()
         raise ExternalServiceError("Conexão Google exige reconexão (sem refresh token).", 401)
 
     settings = get_settings()
@@ -92,10 +91,10 @@ def _refresh_access_token(db: Session, conn: CalendarConnection) -> str:
     )
 
     if response.status_code in (400, 401):
-        conn.connection_status = "needs_reauth"
-        conn.last_error = "Token revogado ou expirado (em apps Testing expira em 7 dias). Reconecte."
-        db.commit()
-        raise ExternalServiceError("Token Google expirado/revogado. Reconecte a conta.", 401)
+        raise ExternalServiceError(
+            "Autorização Google expirada ou revogada. Reconecte a conta. No modo Testing, a autorização expira em 7 dias.",
+            401,
+        )
 
     if response.status_code != 200:
         raise ExternalServiceError(
@@ -111,11 +110,10 @@ def _refresh_access_token(db: Session, conn: CalendarConnection) -> str:
     conn.token_expires_at = utcnow() + timedelta(seconds=max(60, expires_in - 60))
     conn.connection_status = "connected"
     conn.last_error = None
-    db.commit()
     return access_token
 
 
-def _get_valid_access_token(db: Session, conn: CalendarConnection) -> str:
+def _get_valid_access_token(conn: CalendarConnection) -> str:
     now = utcnow()
     if (
         conn.access_token_encrypted
@@ -123,7 +121,18 @@ def _get_valid_access_token(db: Session, conn: CalendarConnection) -> str:
         and ensure_utc(conn.token_expires_at) > now
     ):
         return decrypt_secret(conn.access_token_encrypted)
-    return _refresh_access_token(db, conn)
+    return _refresh_access_token(conn)
+
+
+def _google_events_request(conn: CalendarConnection, method: str, url: str, **kwargs):
+    token = _get_valid_access_token(conn)
+    response = request_with_retry(method, url, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+    if response.status_code == 401:
+        token = _refresh_access_token(conn)
+        response = request_with_retry(method, url, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+        if response.status_code == 401:
+            raise ExternalServiceError("Google recusou a autorização. Reconecte a conta.", 401)
+    return response
 
 
 def compute_event_hash(event: CalendarEvent) -> str:
@@ -143,7 +152,7 @@ def compute_event_hash(event: CalendarEvent) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _to_google_payload(event: CalendarEvent) -> dict:
+def _to_google_payload(event: CalendarEvent, *, patch: bool = False) -> dict:
     payload: dict = {
         "summary": event.title,
         "description": event.description or "",
@@ -170,11 +179,203 @@ def _to_google_payload(event: CalendarEvent) -> dict:
             "dateTime": end_dt.astimezone(timezone.utc).isoformat(),
             "timeZone": event.timezone,
         }
+    if patch:
+        # Ao converter o tipo do evento, remova os campos do formato anterior.
+        obsolete = ("dateTime", "timeZone") if event.all_day and event.start_date else ("date",)
+        for edge in ("start", "end"):
+            payload[edge].update(dict.fromkeys(obsolete))
     return payload
 
 
 def _parse_iso_datetime(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def _insert_google_event(conn: CalendarConnection, url: str, event: CalendarEvent) -> dict:
+    payload = _to_google_payload(event)
+    event_id = event.id.replace("-", "")
+    response = _google_events_request(conn, "POST", url, json_body={**payload, "id": event_id})
+    if response.status_code == 409:
+        # Uma tentativa anterior pode ter criado o evento antes de a resposta se perder.
+        response = _google_events_request(conn, "GET", f"{url}/{event_id}")
+        if response.status_code == 200:
+            existing = response.json()
+            owner = existing.get("extendedProperties", {}).get("private", {}).get("uniflow_event_id")
+            if owner != event.id or existing.get("status") == "cancelled":
+                raise ExternalServiceError("O identificador do evento já existe no Google.", 409)
+            response = _google_events_request(conn, "PATCH", f"{url}/{event_id}", json_body=_to_google_payload(event, patch=True))
+    if response.status_code not in (200, 201):
+        raise ExternalServiceError(
+            f"Falha ao criar evento no Google (HTTP {response.status_code}).", response.status_code
+        )
+    return response.json()
+
+
+def google_connection(db: Session, user_id: str) -> CalendarConnection | None:
+    return db.query(CalendarConnection).filter_by(
+        user_id=user_id, provider="google", calendar_id=PRIMARY_CALENDAR,
+    ).first()
+
+
+def additional_google_calendars(db: Session, user_id: str) -> list[CalendarConnection]:
+    return (
+        db.query(CalendarConnection)
+        .filter(
+            CalendarConnection.user_id == user_id,
+            CalendarConnection.provider == "google",
+            CalendarConnection.calendar_id != PRIMARY_CALENDAR,
+            CalendarConnection.connection_status == "connected",
+        )
+        .order_by(CalendarConnection.calendar_id)
+        .all()
+    )
+
+
+def google_events_url(calendar_id: str) -> str:
+    return f"{GOOGLE_CALENDAR_API}/calendars/{quote(calendar_id, safe='')}/events"
+
+
+def validate_google_calendar_access(conn: CalendarConnection, calendar_id: str) -> None:
+    response = _google_events_request(
+        conn, "GET", google_events_url(calendar_id), params={"maxResults": 1, "fields": "kind"},
+    )
+    if response.status_code in (403, 404):
+        raise ExternalServiceError("A conta conectada não tem acesso a esse calendário. Confira o ID e o compartilhamento.", response.status_code)
+    if response.status_code != 200:
+        raise ExternalServiceError(f"O Google recusou a consulta ao calendário (HTTP {response.status_code}).", response.status_code)
+
+
+def _pull_google_events(
+    db: Session, conn: CalendarConnection, calendar: CalendarConnection, run: SyncRun,
+) -> None:
+    cal_url = google_events_url(calendar.calendar_id)
+    read_only = calendar.id != conn.id
+    page_token: str | None = None
+    sync_token = calendar.sync_token
+
+    while True:
+        params: dict = {"singleEvents": "true", "maxResults": 100}
+        if sync_token:
+            # Requisito da Google API: nunca enviar timeMin/orderBy junto a syncToken
+            params["syncToken"] = sync_token
+        else:
+            # Sincronização inicial: últimos 30 dias em diante
+            params["timeMin"] = (utcnow() - timedelta(days=30)).isoformat()
+
+        if page_token:
+            params["pageToken"] = page_token
+
+        resp = _google_events_request(conn, "GET", cal_url, params=params)
+
+        # Recuperação automática de syncToken inválido (HTTP 410 Gone)
+        if resp.status_code == 410 and sync_token:
+            logger.warning("syncToken expirado (HTTP 410). Reiniciando sincronização completa.")
+            db.rollback()
+            sync_token = None
+            page_token = None
+            continue
+
+        if resp.status_code != 200:
+            raise ExternalServiceError(
+                f"Erro ao consultar eventos do Google (HTTP {resp.status_code}).",
+                resp.status_code,
+            )
+
+        data = resp.json()
+        for item in data.get("items", []):
+            ext_id = item.get("id")
+            if not ext_id:
+                continue
+
+            mapping = (
+                db.query(ExternalEventMapping)
+                .filter(
+                    ExternalEventMapping.provider == "google",
+                    ExternalEventMapping.calendar_connection_id == calendar.id,
+                    ExternalEventMapping.external_event_id == ext_id,
+                )
+                .first()
+            )
+            if mapping and mapping.event and mapping.event.sync_to_google and not mapping.event.is_read_only:
+                # Uma edição local pode ter chegado enquanto a consulta ao Google estava em andamento.
+                if mapping.last_synced_hash != compute_event_hash(mapping.event):
+                    continue
+
+            # Evento cancelado/apagado no Google
+            if item.get("status") == "cancelled":
+                if mapping and mapping.event and mapping.event.deleted_at is None:
+                    mapping.event.deleted_at = utcnow()
+                    mapping.last_synced_hash = compute_event_hash(mapping.event)
+                    run.items_deleted += 1
+                continue
+
+            start_obj = item.get("start", {})
+            end_obj = item.get("end", {})
+            all_day = bool(start_obj.get("date"))
+
+            start_at = _parse_iso_datetime(start_obj["dateTime"]) if not all_day and start_obj.get("dateTime") else None
+            end_at = _parse_iso_datetime(end_obj["dateTime"]) if not all_day and end_obj.get("dateTime") else None
+            start_date = date.fromisoformat(start_obj["date"]) if all_day else None
+            end_date = date.fromisoformat(end_obj["date"]) if all_day and end_obj.get("date") else None
+
+            title = (item.get("summary") or "(Sem título)").strip()[:200]
+            description = item.get("description")
+            location = (item.get("location") or "")[:240] or None
+
+            if mapping and mapping.event:
+                ev = mapping.event
+                ev.title = title
+                ev.description = description
+                ev.location = location
+                ev.all_day = all_day
+                ev.start_at = start_at
+                ev.end_at = end_at
+                ev.start_date = start_date
+                ev.end_date = end_date
+                ev.deleted_at = None
+                new_hash = compute_event_hash(ev)
+                if mapping.last_synced_hash != new_hash:
+                    mapping.last_synced_hash = new_hash
+                    mapping.remote_etag = item.get("etag")
+                    run.items_updated += 1
+                else:
+                    run.items_unchanged += 1
+            else:
+                ev = CalendarEvent(
+                    id=str(uuid5(NAMESPACE_URL, f"uniflow:google:{calendar.id}:{ext_id}")),
+                    user_id=calendar.user_id,
+                    title=title,
+                    description=description,
+                    location=location,
+                    event_type="personal",
+                    all_day=all_day,
+                    start_at=start_at,
+                    end_at=end_at,
+                    start_date=start_date,
+                    end_date=end_date,
+                    origin="google",
+                    sync_to_google=not read_only,
+                    is_read_only=read_only,
+                )
+                db.add(ev)
+                db.flush()
+                db.add(
+                    ExternalEventMapping(
+                        calendar_event_id=ev.id,
+                        provider="google",
+                        calendar_connection_id=calendar.id,
+                        external_event_id=ext_id,
+                        remote_etag=item.get("etag"),
+                        last_synced_hash=compute_event_hash(ev),
+                    )
+                )
+                run.items_created += 1
+
+        db.flush()
+        page_token = data.get("nextPageToken")
+        if not page_token:
+            calendar.sync_token = data.get("nextSyncToken")
+            break
 
 
 def sync_google_calendar(
@@ -194,6 +395,7 @@ def sync_google_calendar(
     db.commit()
     db.refresh(run)
 
+    conn = None
     try:
         if simulate_failure:
             # Permite testar e demonstrar resiliência (Requisito 6) ao vivo
@@ -202,21 +404,18 @@ def sync_google_calendar(
                 status_code=503,
             )
 
-        conn = (
-            db.query(CalendarConnection)
-            .filter(CalendarConnection.user_id == user_id, CalendarConnection.provider == "google")
-            .first()
-        )
+        conn = google_connection(db, user_id)
         if not conn or conn.connection_status == "disconnected":
-            run.status = "completed"
+            run.status = "failed"
             run.finished_at = utcnow()
-            run.error_summary = "Conta Google não conectada; sincronização ignorada."
+            run.error_summary = "Conecte uma conta Google para sincronizar o calendário."
             db.commit()
             return run
 
-        access_token = _get_valid_access_token(db, conn)
-        headers = {"Authorization": f"Bearer {access_token}"}
-        cal_url = f"{GOOGLE_CALENDAR_API}/calendars/{conn.calendar_id}/events"
+        if conn.connection_status == "needs_reauth":
+            raise ExternalServiceError(conn.last_error or "Reconecte a conta Google para sincronizar.", 401)
+
+        cal_url = google_events_url(conn.calendar_id)
 
         # ------------------------------------------------------------------
         # ETAPA A: UniFlow -> Google (Push de eventos locais com sync ativo)
@@ -237,6 +436,7 @@ def sync_google_calendar(
                 .filter(
                     ExternalEventMapping.calendar_event_id == event.id,
                     ExternalEventMapping.provider == "google",
+                    ExternalEventMapping.calendar_connection_id == conn.id,
                 )
                 .first()
             )
@@ -245,12 +445,13 @@ def sync_google_calendar(
             # A1. Exclusão lógica (tombstone) propagada para o Google
             if event.deleted_at is not None:
                 if mapping and mapping.last_synced_hash != current_hash:
-                    resp = request_with_retry(
-                        "DELETE", f"{cal_url}/{mapping.external_event_id}", headers=headers
+                    resp = _google_events_request(
+                        conn, "DELETE", f"{cal_url}/{mapping.external_event_id}"
                     )
                     if resp.status_code in (200, 204, 404, 410):
                         mapping.last_synced_hash = current_hash
                         run.items_deleted += 1
+                        db.commit()
                     else:
                         raise ExternalServiceError(
                             f"Falha ao remover evento no Google (HTTP {resp.status_code}).",
@@ -260,15 +461,7 @@ def sync_google_calendar(
 
             # A2. Criação no Google (evento novo sem mapping)
             if not mapping:
-                resp = request_with_retry(
-                    "POST", cal_url, headers=headers, json_body=_to_google_payload(event)
-                )
-                if resp.status_code not in (200, 201):
-                    raise ExternalServiceError(
-                        f"Falha ao criar evento no Google (HTTP {resp.status_code}).",
-                        resp.status_code,
-                    )
-                remote = resp.json()
+                remote = _insert_google_event(conn, cal_url, event)
                 db.add(
                     ExternalEventMapping(
                         calendar_event_id=event.id,
@@ -280,20 +473,22 @@ def sync_google_calendar(
                     )
                 )
                 run.items_created += 1
+                db.commit()
 
             # A3. Atualização no Google (hash local mudou desde o último sync)
             elif mapping.last_synced_hash != current_hash:
-                resp = request_with_retry(
+                resp = _google_events_request(
+                    conn,
                     "PATCH",
                     f"{cal_url}/{mapping.external_event_id}",
-                    headers=headers,
-                    json_body=_to_google_payload(event),
+                    json_body=_to_google_payload(event, patch=True),
                 )
                 if resp.status_code == 200:
                     remote = resp.json()
                     mapping.remote_etag = remote.get("etag")
                     mapping.last_synced_hash = current_hash
                     run.items_updated += 1
+                    db.commit()
                 else:
                     raise ExternalServiceError(
                         f"Falha ao atualizar evento no Google (HTTP {resp.status_code}).",
@@ -304,152 +499,41 @@ def sync_google_calendar(
 
         db.commit()
 
-        # ------------------------------------------------------------------
-        # ETAPA B: Google -> UniFlow (Pull incremental com syncToken)
-        # ------------------------------------------------------------------
-        page_token: str | None = None
-        next_sync_token: str | None = None
-        retried_after_410 = False
-
-        while True:
-            params: dict = {"singleEvents": "true", "maxResults": 100}
-            if conn.sync_token:
-                # Requisito da Google API: nunca enviar timeMin/orderBy junto a syncToken
-                params["syncToken"] = conn.sync_token
-            else:
-                # Sincronização inicial: últimos 30 dias em diante
-                params["timeMin"] = (utcnow() - timedelta(days=30)).isoformat()
-
-            if page_token:
-                params["pageToken"] = page_token
-
-            resp = request_with_retry("GET", cal_url, headers=headers, params=params)
-
-            # Recuperação automática de syncToken inválido (HTTP 410 Gone)
-            if resp.status_code == 410 and not retried_after_410:
-                logger.warning("syncToken expirado (HTTP 410). Reiniciando sincronização completa.")
-                conn.sync_token = None
-                db.commit()
-                retried_after_410 = True
-                page_token = None
-                continue
-
-            if resp.status_code == 401:
-                access_token = _refresh_access_token(db, conn)
-                headers = {"Authorization": f"Bearer {access_token}"}
-                continue
-
-            if resp.status_code != 200:
-                raise ExternalServiceError(
-                    f"Erro ao consultar eventos do Google (HTTP {resp.status_code}).",
-                    resp.status_code,
-                )
-
-            data = resp.json()
-            for item in data.get("items", []):
-                ext_id = item.get("id")
-                if not ext_id:
-                    continue
-
-                mapping = (
-                    db.query(ExternalEventMapping)
-                    .filter(
-                        ExternalEventMapping.provider == "google",
-                        ExternalEventMapping.calendar_connection_id == conn.id,
-                        ExternalEventMapping.external_event_id == ext_id,
-                    )
-                    .first()
-                )
-
-                # Evento cancelado/apagado no Google
-                if item.get("status") == "cancelled":
-                    if mapping and mapping.event and mapping.event.deleted_at is None:
-                        mapping.event.deleted_at = utcnow()
-                        mapping.last_synced_hash = compute_event_hash(mapping.event)
-                        run.items_deleted += 1
-                    continue
-
-                start_obj = item.get("start", {})
-                end_obj = item.get("end", {})
-                all_day = "date" in start_obj
-
-                start_at = _parse_iso_datetime(start_obj["dateTime"]) if not all_day and "dateTime" in start_obj else None
-                end_at = _parse_iso_datetime(end_obj["dateTime"]) if not all_day and "dateTime" in end_obj else None
-                start_date = date.fromisoformat(start_obj["date"]) if all_day else None
-                end_date = date.fromisoformat(end_obj["date"]) if all_day and "date" in end_obj else None
-
-                title = (item.get("summary") or "(Sem título)").strip()[:200]
-                description = item.get("description")
-                location = item.get("location")
-
-                if mapping and mapping.event:
-                    ev = mapping.event
-                    ev.title = title
-                    ev.description = description
-                    ev.location = location
-                    ev.all_day = all_day
-                    ev.start_at = start_at
-                    ev.end_at = end_at
-                    ev.start_date = start_date
-                    ev.end_date = end_date
-                    ev.deleted_at = None
-                    new_hash = compute_event_hash(ev)
-                    if mapping.last_synced_hash != new_hash:
-                        mapping.last_synced_hash = new_hash
-                        mapping.remote_etag = item.get("etag")
-                        run.items_updated += 1
-                    else:
-                        run.items_unchanged += 1
-                else:
-                    ev = CalendarEvent(
-                        user_id=user_id,
-                        title=title,
-                        description=description,
-                        location=location,
-                        event_type="personal",
-                        all_day=all_day,
-                        start_at=start_at,
-                        end_at=end_at,
-                        start_date=start_date,
-                        end_date=end_date,
-                        origin="google",
-                        sync_to_google=True,
-                        is_read_only=False,
-                    )
-                    db.add(ev)
-                    db.flush()
-                    db.add(
-                        ExternalEventMapping(
-                            calendar_event_id=ev.id,
-                            provider="google",
-                            calendar_connection_id=conn.id,
-                            external_event_id=ext_id,
-                            remote_etag=item.get("etag"),
-                            last_synced_hash=compute_event_hash(ev),
-                        )
-                    )
-                    run.items_created += 1
-
-            page_token = data.get("nextPageToken")
-            if not page_token:
-                next_sync_token = data.get("nextSyncToken")
-                break
-
-        if next_sync_token:
-            conn.sync_token = next_sync_token
+        _pull_google_events(db, conn, conn, run)
         conn.last_synced_at = utcnow()
-        conn.connection_status = "connected"
         conn.last_error = None
+        db.commit()
 
-        run.status = "completed"
+        for calendar in additional_google_calendars(db, user_id):
+            try:
+                _pull_google_events(db, conn, calendar, run)
+            except ExternalServiceError as exc:
+                db.rollback()
+                if exc.status_code == 401:
+                    raise
+                calendar.last_error = str(exc)
+                run.error_summary = "Um calendário adicional não pôde ser atualizado. Veja os detalhes em Automação."
+            else:
+                calendar.last_synced_at = utcnow()
+                calendar.last_error = None
+            db.commit()
+
+        conn.connection_status = "connected"
+
+        run.status = "failed" if run.error_summary else "completed"
         run.finished_at = utcnow()
         db.commit()
         return run
 
     except Exception as exc:
         logger.exception("Falha na sincronização Google Calendar.")
+        db.rollback()
         run.status = "failed"
         run.finished_at = utcnow()
-        run.error_summary = str(exc)[:500]
+        run.error_summary = str(exc)[:500] if isinstance(exc, ExternalServiceError) else "Erro ao sincronizar com o Google Calendar."
+        if conn is not None:
+            conn.last_error = run.error_summary
+            if isinstance(exc, ExternalServiceError) and exc.status_code == 401:
+                conn.connection_status = "needs_reauth"
         db.commit()
         return run

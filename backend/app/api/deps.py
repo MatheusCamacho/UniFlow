@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_token
 from app.db.base import utcnow
 from app.db.session import get_db
-from app.models.entities import User, UserSession
+from app.models.entities import Subject, User, UserSession
 
 SESSION_COOKIE_NAME = "uniflow_session"
 
@@ -49,3 +49,8 @@ def get_current_user(session: UserSession = Depends(get_current_session)) -> Use
     if not session.user or not session.user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inativo.")
     return session.user
+
+
+def require_owned_subject(db: Session, user_id: str, subject_id: str | None) -> None:
+    if subject_id is not None and not db.query(Subject.id).filter_by(id=subject_id, user_id=user_id).first():
+        raise HTTPException(status_code=404, detail="Disciplina não encontrada.")
