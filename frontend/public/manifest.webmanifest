@@ -7,6 +7,10 @@
   "background_color": "#f5f5fa",
   "theme_color": "#211d39",
   "lang": "pt-BR",
+  "related_applications": [
+    { "platform": "play", "id": "com.matheuscamacho.uniflow" },
+    { "platform": "webapp", "url": "/manifest.webmanifest" }
+  ],
   "icons": [
     {
       "src": "/icon-192.png",

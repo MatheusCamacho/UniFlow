@@ -95,10 +95,10 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
           onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>
           {registering ? "Já tenho conta" : "Criar uma conta"}
         </button>
-        <div className="mt-5 border-t border-line pt-4">
-          <AndroidDownload className="button w-full" />
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
+          <AndroidDownload />
         </div>
-        <a href="/privacidade" className="mt-4 block text-xs text-muted hover:underline">Privacidade</a>
       </div>
     </div>
   );

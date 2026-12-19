@@ -70,10 +70,7 @@ export function AccountPage({ user, onSaved, onDeleted }: {
         {notice && <p role={notice.error ? "alert" : "status"} className={`notice ${notice.error ? "notice-error" : ""}`}>{notice.message}</p>}
         <button type="submit" disabled={saving} className="button button-primary">{saving ? "Salvando…" : "Salvar configurações"}</button>
       </form>
-      <div className="flex flex-wrap gap-2">
-        <Link to="/integrations" className="button">Gerenciar Google Calendar e outras integrações</Link>
-        <AndroidDownload />
-      </div>
+      <Link to="/integrations" className="button">Gerenciar Google Calendar e outras integrações</Link>
       <details className="panel p-5">
         <summary className="cursor-pointer font-semibold text-danger">Excluir conta</summary>
         <form className="mt-3 space-y-3" onSubmit={removeAccount}>
@@ -87,7 +84,10 @@ export function AccountPage({ user, onSaved, onDeleted }: {
           </button>
         </form>
       </details>
-      <a href="/privacidade" className="block text-sm text-muted hover:underline">Privacidade</a>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
+        <AndroidDownload />
+      </div>
     </section>
   );
 }
