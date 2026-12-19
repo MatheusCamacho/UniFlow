@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.matheuscamacho.uniflow",
+      "sha256_cert_fingerprints": [
+        "4C:9A:B7:2A:55:F8:30:AE:96:7C:64:4E:4F:A8:B0:51:6D:67:C4:66:19:B2:6C:ED:89:15:43:C0:63:0E:50:04"
+      ]
+    }
+  }
+]
