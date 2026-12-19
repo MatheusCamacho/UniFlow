@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta
-from threading import Lock
 from uuid import NAMESPACE_URL, uuid5
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import SESSION_COOKIE_NAME, get_current_session, get_current_user
+from app.api.v1.endpoints.auth import complete_google_sign_in
 from app.core.config import get_settings
-from app.core.security import encrypt_secret, generate_token
+from app.core.security import encrypt_secret, generate_token, hash_token
 from app.db.base import utcnow
 from app.db.session import get_db
 from app.integrations.google_calendar import (
@@ -21,13 +22,14 @@ from app.integrations.google_calendar import (
     validate_google_calendar_access,
 )
 from app.integrations.http_client import ExternalServiceError
+from app.integrations.google_identity import GOOGLE_SIGN_IN_PREFIX
 from app.integrations.ical_sync import (
     import_ics_content,
     sync_ics_url_source,
     validate_public_ics_url,
 )
 from app.integrations.notifier import evaluate_deadlines_and_notify
-from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, ExternalEventMapping, SyncRun, User
+from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, ExternalEventMapping, GoogleOAuthAttempt, SyncRun, User
 from app.schemas.dto import (
     CalendarSourceCreate,
     CalendarSourceOut,
@@ -39,11 +41,6 @@ from app.schemas.dto import (
 )
 
 router = APIRouter(prefix="/integrations", tags=["Integrações e Automação"])
-
-# Estado OAuth em memória (para uso pessoal/single-instance)
-_oauth_states: dict[str, tuple[str, datetime]] = {}
-_oauth_states_lock = Lock()
-
 
 @router.get("/google/status", response_model=GoogleStatusOut)
 def google_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -63,7 +60,9 @@ def google_status(user: User = Depends(get_current_user), db: Session = Depends(
 @router.get("/google/setup", response_model=GoogleSetupOut)
 def google_setup(user: User = Depends(get_current_user)):
     settings = get_settings()
-    return GoogleSetupOut(redirect_uri=settings.google_redirect_uri, setup_error=settings.google_setup_error)
+    managed = settings.app_env == "production"
+    return GoogleSetupOut(redirect_uri=settings.google_redirect_uri, setup_error=None if managed else settings.google_setup_error,
+                          managed=managed)
 
 
 @router.get("/google/calendars", response_model=list[GoogleCalendarOut])
@@ -123,8 +122,8 @@ def remove_google_calendar(source_id: str, user: User = Depends(get_current_user
     db.commit()
 
 
-@router.get("/google/connect")
-def google_connect(user: User = Depends(get_current_user)):
+@router.post("/google/connect")
+def google_connect(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not is_google_configured():
         raise HTTPException(
             status_code=400,
@@ -132,31 +131,47 @@ def google_connect(user: User = Depends(get_current_user)):
         )
     state = generate_token(24)
     now = utcnow()
-    with _oauth_states_lock:
-        for expired in [key for key, (_, expiry) in _oauth_states.items() if expiry <= now]:
-            del _oauth_states[expired]
-        _oauth_states[state] = (user.id, now + timedelta(minutes=10))
+    db.execute(delete(GoogleOAuthAttempt).where(GoogleOAuthAttempt.expires_at <= now))
+    db.add(GoogleOAuthAttempt(
+        state_hash=hash_token(state), user_id=user.id, expires_at=now + timedelta(minutes=10),
+    ))
+    db.commit()
     return {"auth_url": build_google_auth_url(state)}
 
 
 @router.get("/google/callback")
-def google_callback(code: str | None = None, state: str | None = None, error: str | None = None, db: Session = Depends(get_db)):
+def google_callback(request: Request, code: str | None = None, state: str | None = None,
+                    error: str | None = None, db: Session = Depends(get_db)):
     settings = get_settings()
-    with _oauth_states_lock:
-        attempt = _oauth_states.pop(state, None) if state else None
-    if not attempt or attempt[1] <= utcnow():
+    if state and state.startswith(GOOGLE_SIGN_IN_PREFIX):
+        return complete_google_sign_in(request, db, state, code, error)
+    try:
+        session = get_current_session(request, request.cookies.get(SESSION_COOKIE_NAME), None, db)
+    except HTTPException:
+        return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=expired")
+    user_id = None
+    if state and session.user.is_active:
+        user_id = db.execute(
+            delete(GoogleOAuthAttempt)
+            .where(GoogleOAuthAttempt.state_hash == hash_token(state), GoogleOAuthAttempt.expires_at > utcnow(),
+                   GoogleOAuthAttempt.user_id == session.user_id)
+            .returning(GoogleOAuthAttempt.user_id)
+        ).scalar_one_or_none()
+        db.commit()
+    if not user_id:
         return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=expired")
     if error or not code:
         result = "denied" if error == "access_denied" else "error"
         return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google={result}")
-    user_id = attempt[0]
-
     try:
         tokens = exchange_code_for_tokens(code)
     except ExternalServiceError:
         return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=error")
-    if not tokens.get("refresh_token"):
+    if not tokens.get("refresh_token") or not tokens.get("access_token"):
         return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=no_refresh_token")
+    scopes = tokens.get("scope")
+    if isinstance(scopes, str) and not set(settings.google_scopes.split()).issubset(scopes.split()):
+        return RedirectResponse(url=f"{settings.frontend_origin}/integrations?google=denied")
 
     conn = google_connection(db, user_id)
     if not conn:

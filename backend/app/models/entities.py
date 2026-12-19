@@ -40,6 +40,29 @@ class UserSession(Base):
     user: Mapped[User] = relationship("User")
 
 
+class GoogleOAuthAttempt(Base):
+    __tablename__ = "google_oauth_attempts"
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class GoogleIdentity(Base):
+    __tablename__ = "google_identities"
+
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+
+
+class AuthRateLimit(Base):
+    __tablename__ = "auth_rate_limits"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    bucket: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class Subject(Base, TimestampMixin):
     __tablename__ = "subjects"
 

@@ -1,0 +1,14 @@
+.git
+.vercel
+**/.venv
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/google-oauth-client.json
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite3
+**/*.jks
+**/*.keystore

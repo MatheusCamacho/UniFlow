@@ -1,5 +1,7 @@
 from datetime import date, datetime
+import re
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.db.base import ensure_utc
@@ -11,8 +13,48 @@ class ORMModel(BaseModel):
 
 # --- Auth ---
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+
+
+def normalize_email(email: str) -> str:
+    email = email.strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+", email) or len(email) > 255:
+        raise ValueError("Informe um endereço de e-mail válido.")
+    return email
+
+
+class AccountSettings(BaseModel):
+    display_name: str = Field(min_length=2, max_length=120)
+    timezone: str = Field(default="America/Sao_Paulo", max_length=64)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Selecione um fuso horário válido.") from None
+        return value
+
+
+class RegisterRequest(AccountSettings):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class DeleteAccountRequest(BaseModel):
+    confirmation: Literal["EXCLUIR"]
 
 
 class UserOut(ORMModel):
@@ -199,6 +241,7 @@ class GoogleStatusOut(BaseModel):
 
 
 class GoogleSetupOut(BaseModel):
+    managed: bool = False
     redirect_uri: str
     setup_error: str | None = None
 

@@ -1,88 +1,100 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Layers2 } from "lucide-react";
-import { apiFetch, setCsrfToken } from "../../lib/api";
+import { API_URL, apiFetch, setCsrfToken } from "../../lib/api";
 import { User } from "../../types";
 
-interface Props {
-  onSuccess: (user: User) => void;
-}
+const googleErrors = new Map([
+  ["denied", "O acesso com Google foi cancelado ou recusado."],
+  ["expired", "A tentativa de entrar com Google expirou. Tente novamente."],
+  ["existing_account", "Já existe uma conta com esse e-mail. Entre com sua senha e conecte o calendário em Integrações."],
+  ["error", "O Google não confirmou o acesso. Tente novamente ou entre com seu e-mail."],
+]);
 
-export function LoginPage({ onSuccess }: Props) {
-  const [email, setEmail] = useState("estudante@uniflow.local");
+export function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
+  const [registering, setRegistering] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(() => googleErrors.get(new URLSearchParams(window.location.search).get("auth") || "") || "");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("auth")) {
+      url.searchParams.delete("auth");
+      window.history.replaceState(null, "", url);
+    }
+    apiFetch<{ google: boolean }>("/auth/providers")
+      .then(({ google }) => setGoogleAvailable(google))
+      .catch(() => setGoogleAvailable(false));
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setError("");
     setLoading(true);
     try {
-      const res = await apiFetch<{ user: User; csrf_token: string }>("/auth/login", {
+      const payload = registering ? {
+        display_name: name,
+        email,
+        password,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo",
+      } : { email, password };
+      const res = await apiFetch<{ user: User; csrf_token: string }>(registering ? "/auth/register" : "/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
       setCsrfToken(res.csrf_token);
       onSuccess(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao entrar.");
+      setError(err instanceof Error ? err.message : "Falha ao acessar o UniFlow.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 bg-paper">
+    <div className="min-h-screen flex items-center justify-center bg-paper px-4 py-8">
       <div className="panel w-full max-w-md p-6 sm:p-8">
-        <span className="brand-icon mb-4"><Layers2 size={21} aria-hidden="true" /></span>
-        <h1 className="page-heading mb-6">Entrar no UniFlow</h1>
+        <span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>
+        <h1 className="page-heading">{registering ? "Criar conta no UniFlow" : "Entrar no UniFlow"}</h1>
+        <p className="mb-6 mt-2 text-sm text-muted">Organize suas disciplinas, tarefas e agenda. Conecte o Google Calendar quando quiser sincronizar seus eventos.</p>
 
-        {error && (
-          <div className="notice notice-error mb-4" role="alert">
-            {error}
-          </div>
-        )}
+        {error && <div className="notice notice-error mb-4" role="alert">{error}</div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="login-email" className="mb-1.5 block text-sm font-semibold">
-              E-mail
+          {registering && (
+            <label className="block text-sm font-semibold">
+              Nome
+              <input type="text" autoComplete="name" required minLength={2} maxLength={120}
+                value={name} onChange={(e) => setName(e.target.value)} className="field mt-1.5" />
             </label>
-            <input
-              type="email"
-              id="login-email"
-              autoComplete="username"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="field"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="login-password" className="mb-1.5 block text-sm font-semibold">
-              Senha
-            </label>
-            <input
-              type="password"
-              id="login-password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="field"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="button button-primary w-full"
-          >
-            {loading ? "Entrando…" : "Entrar"}
+          )}
+          <label className="block text-sm font-semibold">
+            E-mail
+            <input type="email" autoComplete="username" required maxLength={255}
+              value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5" />
+          </label>
+          <label className="block text-sm font-semibold">
+            Senha
+            <input type="password" autoComplete={registering ? "new-password" : "current-password"} required
+              minLength={registering ? 12 : undefined} maxLength={128} value={password}
+              onChange={(e) => setPassword(e.target.value)} className="field mt-1.5" />
+            {registering && <span className="mt-1 block text-xs font-normal text-muted">Use pelo menos 12 caracteres.</span>}
+          </label>
+          <button type="submit" disabled={loading} className="button button-primary w-full">
+            {loading ? "Aguarde…" : registering ? "Criar conta" : "Entrar"}
           </button>
         </form>
+
+        {googleAvailable && <a className="button mt-3 w-full" href={`${API_URL}/auth/google/start`}>Continuar com Google</a>}
+
+        <button type="button" disabled={loading} className="mt-5 text-sm font-semibold text-accent hover:underline"
+          onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>
+          {registering ? "Já tenho conta" : "Criar uma conta"}
+        </button>
+        <a href="/privacidade" className="mt-4 block text-xs text-muted hover:underline">Privacidade</a>
       </div>
     </div>
   );

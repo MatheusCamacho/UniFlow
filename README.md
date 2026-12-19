@@ -102,13 +102,38 @@ flowchart LR
 
 Habilite a Google Calendar API no projeto e registre o endereço exato mostrado pelo UniFlow. No ambiente local padrão, é `http://localhost:8000/api/v1/integrations/google/callback`. Baixe o JSON do cliente e salve em `backend/google-oauth-client.json`, com `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` vazios no `backend/.env`. Se os dois valores estiverem preenchidos no `.env`, eles têm prioridade. Reinicie o app e clique em **Conectar Google**. Guarde o arquivo JSON apenas no servidor local. [OAuth para aplicações web](https://developers.google.com/identity/protocols/oauth2/web-server)
 
-Para criar uma conta local para um convidado, execute no terminal, a partir da raiz:
+Cada pessoa pode criar uma conta pela tela inicial com e-mail e senha, ou usar **Continuar com Google** quando o OAuth estiver configurado. Em **Minha conta**, é possível alterar o nome e o fuso horário. A conexão com o Google Calendar é feita uma vez por usuário em **Integrações** e o UniFlow guarda a autorização para continuar sincronizando em segundo plano.
+
+### Hospedar no Vercel Hobby com Neon Free
+
+Importe o repositório como um projeto **Services** na Vercel, com a raiz na pasta que contém `vercel.json`. Crie um banco Neon Free exclusivo para o UniFlow e use a URL Postgres **direta**. As automações usam bloqueios por sessão do Postgres. [Vercel Services](https://vercel.com/docs/services) · [Neon Free](https://neon.com/docs/introduction/plans)
+
+Cadastre as variáveis no ambiente **Production** do projeto e use um banco separado para testar ambientes de preview.
+
+| Variável | Valor |
+| --- | --- |
+| `APP_ENV` | `production` |
+| `DATABASE_URL` | URL Postgres direta do Neon, com SSL |
+| `FRONTEND_ORIGIN` | URL HTTPS do projeto, sem barra final |
+| `TOKEN_ENCRYPTION_KEY` | A chave Fernet da instalação local para preservar tokens e feeds privados já gravados |
+| `CRON_SECRET` | Segredo aleatório para o agendamento da Vercel |
+| `GOOGLE_REDIRECT_URI` | URL do projeto seguida de `/api/v1/integrations/google/callback` |
+| `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` | Credenciais do Google Calendar, quando habilitado |
+| `GOOGLE_OAUTH_ENABLED` | `false` enquanto o redirecionamento público estiver pendente no Google Cloud |
+| `ADMIN_EMAIL` | E-mail da conta inicial existente, caso tenha sido personalizado |
+
+Para levar uma instalação local existente ao Neon, faça um backup consistente do SQLite e rode a migração para um banco de destino vazio. O script pede a URL do Postgres sem exibir a entrada. Uma conta que ainda usa a senha de demonstração recebe uma nova senha para a versão online. As sessões locais ficam no SQLite e você entra novamente na versão online.
 
 ```bash
-backend/.venv/bin/python backend/scripts/create_admin.py --new-user pessoa@example.com --name "Pessoa"
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+backend/.venv/bin/python backend/scripts/migrate_sqlite.py /caminho/backup-uniflow.db
 ```
 
-O script pede a senha no terminal. O login do UniFlow e a autorização do Google acontecem em etapas distintas. Para hospedar a instalação e permitir acesso de outros computadores, configure HTTPS, o endereço público de redirecionamento e uma senha exclusiva para a conta inicial.
+Depois de publicar, confira o login e a agenda e acione uma execução de teste de **uniflow-automation** pelo painel de agendamentos. [Vercel Schedules](https://vercel.com/docs/schedules)
+
+Para habilitar o Google na instalação pública, cadastre no cliente Web o endereço HTTPS exato de `GOOGLE_REDIRECT_URI`. Configure o público externo e habilite a Google Calendar API. Use a página `/privacidade` na configuração do aplicativo. Antes de liberar o escopo `https://www.googleapis.com/auth/calendar.events` para uso público, conclua a verificação de escopos sensíveis do Google. [Google OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [Verificação de escopos sensíveis](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+
+Com o endereço de produção definido, use o manifesto público em `/manifest.webmanifest` como entrada do Bubblewrap. Guarde a chave de assinatura fora do repositório e sirva em `/.well-known/assetlinks.json` o vínculo do pacote e do certificado usado no APK. [Guia de empacotamento Android](https://developer.chrome.com/docs/android/trusted-web-activity/quick-start)
 
 ## 5. Demonstração (Resultados)
 

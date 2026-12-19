@@ -6,6 +6,8 @@ import { CalendarPage } from "./features/calendar/CalendarPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { NotificationsPage } from "./features/notifications/NotificationsPage";
 import { IntegrationsPage } from "./features/settings/IntegrationsPage";
+import { AccountPage } from "./features/settings/AccountPage";
+import { PrivacyPage } from "./features/settings/PrivacyPage";
 import { SubjectsPage } from "./features/subjects/SubjectsPage";
 import { TasksPage } from "./features/tasks/TasksPage";
 import { apiFetch, setCsrfToken } from "./lib/api";
@@ -31,6 +33,8 @@ export default function App() {
     setUser(null);
   }
 
+  if (window.location.pathname === "/privacidade") return <PrivacyPage />;
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-paper text-sm text-muted">
@@ -53,6 +57,11 @@ export default function App() {
           <Route path="/subjects" element={<SubjectsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
+          <Route path="/account" element={<AccountPage user={user} onSaved={setUser} onDeleted={() => {
+            setCsrfToken("");
+            window.history.replaceState(null, "", "/");
+            setUser(null);
+          }} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Layout>

@@ -1,5 +1,8 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+import os
+from secrets import compare_digest
+from cryptography.fernet import Fernet
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
@@ -13,6 +16,7 @@ from app.api.v1.endpoints import (
     tasks,
 )
 from app.core.config import get_settings
+from app.automation.worker import job_check_deadlines, job_sync_google, job_sync_ics
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.models import entities  # noqa: F401 — garante registro dos modelos
@@ -22,7 +26,19 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    if os.environ.get("VERCEL") == "1":
+        if settings.app_env != "production" or engine.dialect.name != "postgresql":
+            raise RuntimeError("Configure APP_ENV=production e DATABASE_URL com Postgres na Vercel.")
+        if not settings.frontend_origin.startswith("https://"):
+            raise RuntimeError("Configure FRONTEND_ORIGIN com a URL HTTPS do UniFlow.")
+        try:
+            Fernet(settings.token_encryption_key.encode("utf-8"))
+        except ValueError:
+            raise RuntimeError("Configure TOKEN_ENCRYPTION_KEY com uma chave Fernet válida.") from None
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(1000)"))
+        Base.metadata.create_all(bind=connection)
     yield
 
 
@@ -35,7 +51,9 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_origin, "http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[settings.frontend_origin] if settings.app_env == "production" else [
+        settings.frontend_origin, "http://localhost:5173", "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -64,3 +82,14 @@ def health_ready():
         return {"status": "ready", "database": "ok"}
     finally:
         db.close()
+
+
+@app.post(f"{API_PREFIX}/automation/run", status_code=204, include_in_schema=False)
+def run_automation(authorization: str = Header(default="")):
+    if not settings.cron_secret or not compare_digest(
+        authorization.encode("utf-8"), f"Bearer {settings.cron_secret}".encode("utf-8"),
+    ):
+        raise HTTPException(status_code=401, detail="Não autorizado.")
+    job_check_deadlines()
+    job_sync_google()
+    job_sync_ics()

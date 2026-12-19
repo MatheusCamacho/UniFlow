@@ -28,7 +28,8 @@ PRIMARY_CALENDAR = "primary"
 def is_google_configured() -> bool:
     settings = get_settings()
     return bool(
-        settings.google_client_id
+        settings.google_oauth_enabled
+        and settings.google_client_id
         and settings.google_client_secret
         and "seu_google_client" not in settings.google_client_id
     )

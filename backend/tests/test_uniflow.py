@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 import json
 from urllib.parse import parse_qs, urlsplit
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from httpx import Response
 import pytest
 from sqlalchemy import create_engine
@@ -13,12 +13,12 @@ from app.api.v1.endpoints import integrations
 from app.api.v1.endpoints.integrations import add_google_calendar, remove_google_calendar, trigger_google_sync
 from app.api.v1.endpoints.tasks import create_task
 from app.core.config import Settings
-from app.core.security import decrypt_secret, encrypt_secret, hash_password, verify_password
+from app.core.security import decrypt_secret, encrypt_secret, hash_password, hash_token, verify_password
 from app.db.base import Base, utcnow
 from app.integrations.google_calendar import compute_event_hash, sync_google_calendar
 from app.integrations.ical_sync import import_ics_content, validate_public_ics_url
 from app.integrations.notifier import evaluate_deadlines_and_notify
-from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, Notification, Subject, Task, User
+from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, Notification, Subject, Task, User, UserSession
 from app.schemas.dto import EventCreate, EventUpdate, GoogleCalendarCreate, TaskCreate
 
 
@@ -86,20 +86,24 @@ def test_google_oauth_state_expires_and_cannot_be_reused(db_session, demo_user, 
     now = utcnow()
     monkeypatch.setattr(integrations, "utcnow", lambda: now)
     monkeypatch.setattr(integrations, "is_google_configured", lambda: True)
-    monkeypatch.setattr(integrations, "_oauth_states", {})
     monkeypatch.setattr(integrations, "exchange_code_for_tokens", lambda _: pytest.fail("Tentativa inválida chegou ao Google."))
+    db_session.add(UserSession(user_id=demo_user.id, session_token_hash=hash_token("browser-session"),
+                               csrf_token="csrf", expires_at=now + timedelta(hours=1)))
+    db_session.commit()
+    request = Request({"type": "http", "method": "GET", "headers": [(b"cookie", b"uniflow_session=browser-session")]})
 
     def state():
-        return parse_qs(urlsplit(integrations.google_connect(user=demo_user)["auth_url"]).query)["state"][0]
+        return parse_qs(urlsplit(integrations.google_connect(user=demo_user, db=db_session)["auth_url"]).query)["state"][0]
 
     old = state()
     now += timedelta(minutes=11)
-    expired = integrations.google_callback(code="code", state=old, db=db_session)
+    expired = integrations.google_callback(request, code="code", state=old, db=db_session)
     assert expired.headers["location"].endswith("google=expired")
     current = state()
-    denied = integrations.google_callback(state=current, error="access_denied", db=db_session)
+    with sessionmaker(bind=db_session.get_bind())() as callback_session:
+        denied = integrations.google_callback(request, state=current, error="access_denied", db=callback_session)
     assert denied.headers["location"].endswith("google=denied")
-    replay = integrations.google_callback(code="code", state=current, db=db_session)
+    replay = integrations.google_callback(request, code="code", state=current, db=db_session)
     assert replay.headers["location"].endswith("google=expired")
 
 

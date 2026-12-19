@@ -56,7 +56,7 @@ export function IntegrationsPage() {
 
   async function connectGoogle() {
     try {
-      const res = await apiFetch<{ auth_url: string }>("/integrations/google/connect");
+      const res = await apiFetch<{ auth_url: string }>("/integrations/google/connect", { method: "POST" });
       window.location.href = res.auth_url;
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Erro ao iniciar OAuth.");
@@ -199,6 +199,9 @@ export function IntegrationsPage() {
             {google?.last_error && (
               <p className="text-xs text-danger mt-1">{google.last_error}</p>
             )}
+            {setup?.managed && google?.configured === false && (
+              <p className="text-sm text-muted mt-1">A conexão com o Google Calendar aguarda a configuração do aplicativo no Google.</p>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             {google?.connection_status === "connected" ? (
@@ -227,7 +230,7 @@ export function IntegrationsPage() {
             </button>
           </div>
         </div>
-        {setup && (
+        {setup && !setup.managed && (
           <details className="rounded-xl border border-line p-4" open={google?.configured === false || undefined}>
             <summary className="cursor-pointer text-sm font-semibold">Configurar o Google Calendar</summary>
             <div className="mt-3 space-y-3 text-sm text-muted">

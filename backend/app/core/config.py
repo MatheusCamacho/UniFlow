@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     backend_public_url: str = "http://localhost:8000"
 
     # Google Calendar OAuth 2.0
+    google_oauth_enabled: bool = True
     google_client_id: str = ""
     google_client_secret: str = Field(default="", repr=False)
     google_redirect_uri: str = "http://localhost:8000/api/v1/integrations/google/callback"
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
     google_sync_interval_minutes: int = 5
     ics_sync_interval_minutes: int = 30
     deadline_check_interval_minutes: int = 5
+    cron_secret: str = Field(default="", repr=False)
 
     # Conta inicial
     admin_email: str = "estudante@uniflow.local"
@@ -55,6 +57,8 @@ class Settings(BaseSettings):
     def resolved_database_url(self) -> str:
         """Garante caminho absoluto no SQLite para API e Worker compartilharem o mesmo arquivo."""
         url = self.database_url.strip()
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url.removeprefix("postgresql://")
         if url.startswith("sqlite:///./"):
             rel = url.removeprefix("sqlite:///./")
             return f"sqlite:///{(BACKEND_DIR / rel).as_posix()}"

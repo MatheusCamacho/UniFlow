@@ -5,6 +5,9 @@ frontend/.env
 .env.local
 .env.*.local
 google-oauth-client.json
+.vercel/
+*.jks
+*.keystore
 
 # Banco de dados local SQLite
 *.db

@@ -72,6 +72,7 @@ export interface GoogleStatus {
 export interface GoogleSetup {
   redirect_uri: string;
   setup_error: string | null;
+  managed: boolean;
 }
 
 export interface GoogleCalendar {

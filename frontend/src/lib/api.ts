@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || "/api/v1";
+export const API_URL = import.meta.env.VITE_API_URL || "/api/v1";
 
 let csrfToken = "";
 
@@ -27,7 +27,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     let detail = `Erro HTTP ${res.status}`;
     try {
       const data = await res.json();
-      if (data.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      if (typeof data.detail === "string") detail = data.detail;
+      if (Array.isArray(data.detail)) detail = data.detail.map((item: { msg?: string }) => item.msg?.replace(/^Value error, /, "")).filter(Boolean).join(" ") || detail;
     } catch {
       // ignora resposta não JSON
     }

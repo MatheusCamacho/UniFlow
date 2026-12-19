@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { Bell, BookOpen, CalendarDays, CircleCheck, Ellipsis, House, Layers2, LogOut, SlidersHorizontal, X } from "lucide-react";
+import { Bell, BookOpen, CalendarDays, CircleCheck, Ellipsis, House, Layers2, LogOut, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { User } from "../types";
 
 const mainItems = [
@@ -13,6 +13,7 @@ const mainItems = [
 const extraItems = [
   { to: "/notifications", label: "Avisos", icon: Bell },
   { to: "/integrations", label: "Integrações", icon: SlidersHorizontal },
+  { to: "/account", label: "Minha conta", icon: UserRound },
 ];
 
 function NavigationLinks({ items }: { items: typeof mainItems }) {

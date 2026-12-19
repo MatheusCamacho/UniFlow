@@ -21,22 +21,18 @@ logger = logging.getLogger("uniflow.worker")
 
 def _run_with_advisory_lock(lock_id: int, job_name: str, fn) -> None:
     """Usa PostgreSQL advisory lock para evitar execuções simultâneas do mesmo job."""
-    db = SessionLocal()
-    acquired = False
-    try:
-        if engine.dialect.name == "postgresql":
-            acquired = bool(db.execute(text("SELECT pg_try_advisory_lock(:id)"), {"id": lock_id}).scalar())
-            if not acquired:
-                logger.info("Job '%s' já está em execução em outro processo. Pulando.", job_name)
-                return
-        fn(db)
-    except Exception:
-        logger.exception("Erro não tratado no job '%s'.", job_name)
-    finally:
-        if acquired and engine.dialect.name == "postgresql":
-            db.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": lock_id})
-            db.commit()
-        db.close()
+    with engine.connect() as connection, SessionLocal(bind=connection) as db:
+        postgres = connection.dialect.name == "postgresql"
+        if postgres and not db.execute(text("SELECT pg_try_advisory_lock(:id)"), {"id": lock_id}).scalar():
+            logger.info("Job '%s' já está em execução em outro processo. Pulando.", job_name)
+            return
+        try:
+            fn(db)
+        finally:
+            if postgres:
+                db.rollback()
+                db.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": lock_id})
+                db.commit()
 
 
 def job_sync_google() -> None:

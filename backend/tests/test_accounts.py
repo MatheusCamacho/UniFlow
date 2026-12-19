@@ -1,0 +1,179 @@
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from anyio import to_thread
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.api.v1.endpoints import auth, integrations
+from app.core.config import Settings
+from app.core.security import decrypt_secret
+from app.db.base import Base
+from app.db.session import get_db
+from app.integrations import google_identity
+from app.main import app
+from app.models.entities import CalendarConnection, User
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+async def account_clients(anyio_backend, monkeypatch):
+    async def run_sync(func, *args, **_options):
+        return func(*args)
+
+    # Keep the in-memory database and the ASGI calls on one thread.
+    monkeypatch.setattr(to_thread, "run_sync", run_sync)
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(connection, _):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    Base.metadata.create_all(engine)
+
+    def test_db():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        transport = ASGITransport(app=app)
+        async with (
+            AsyncClient(transport=transport, base_url="http://testserver") as first,
+            AsyncClient(transport=transport, base_url="http://testserver") as second,
+        ):
+            yield first, second, engine
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        engine.dispose()
+
+
+async def create_account(client, email):
+    return await client.post("/api/v1/auth/register", json={
+        "email": email, "display_name": " Pessoa Teste ", "password": "uma-senha-forte-de-teste",
+        "timezone": "America/Recife",
+    })
+
+
+@pytest.mark.anyio
+async def test_register_profile_logout_and_isolation(account_clients):
+    first, second, _ = account_clients
+    registered = await create_account(first, " First@example.com ")
+    assert registered.status_code == 201
+    assert registered.json()["user"]["email"] == "first@example.com"
+    assert "HttpOnly" in registered.headers["set-cookie"]
+    csrf = {"X-CSRF-Token": registered.json()["csrf_token"]}
+    me = await first.get("/api/v1/auth/me")
+    assert me.json()["user"]["display_name"] == "Pessoa Teste"
+    assert me.headers["cache-control"] == "no-store"
+    assert (await create_account(second, "first@example.com")).status_code == 409
+    assert (await create_account(second, "second@example.com")).status_code == 201
+
+    settings = {"display_name": "Nome salvo", "timezone": "Europe/Lisbon"}
+    assert (await first.patch("/api/v1/auth/me", json=settings)).status_code == 403
+    assert (await first.patch("/api/v1/auth/me", json={**settings, "timezone": "bad"}, headers=csrf)).status_code == 422
+    assert (await first.patch("/api/v1/auth/me", json=settings, headers=csrf)).status_code == 200
+    subject = await first.post("/api/v1/subjects", json={"name": "Disciplina pessoal"}, headers=csrf)
+    assert subject.status_code == 201
+    assert (await second.get("/api/v1/subjects")).json() == []
+    assert (await first.post("/api/v1/auth/logout", headers=csrf)).status_code == 204
+    assert (await first.get("/api/v1/auth/me")).status_code == 401
+    login = await first.post("/api/v1/auth/login", json={"email": "first@example.com", "password": "uma-senha-forte-de-teste"})
+    assert login.status_code == 200
+    assert login.json()["user"]["timezone"] == "Europe/Lisbon"
+    assert (await first.get("/api/v1/subjects")).json()[0]["id"] == subject.json()["id"]
+    assert (await first.request("DELETE", "/api/v1/auth/me", json={"confirmation": "EXCLUIR"},
+                         headers={"X-CSRF-Token": login.json()["csrf_token"]})).status_code == 204
+    assert (await first.get("/api/v1/auth/me")).status_code == 401
+    assert (await create_account(first, "first@example.com")).status_code == 201
+    assert (await first.get("/api/v1/subjects")).json() == []
+    assert (await second.get("/api/v1/auth/me")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_google_login_separates_calendar_consent_and_binds_state_to_browser(account_clients, monkeypatch):
+    first, second, engine = account_clients
+    config = Settings(_env_file=None, google_client_id="test-client", google_client_secret="test-secret")
+    monkeypatch.setattr(google_identity, "get_settings", lambda: config)
+    monkeypatch.setattr(auth, "is_google_configured", lambda: True)
+    verified = []
+
+    def verify(code, attempt):
+        verified.append((code, attempt.state))
+        email = "existing@example.com" if code == "collision" else "google-user@example.com"
+        return {"sub": "stable-google-subject" if code != "collision" else "unlinked-subject", "email": email, "name": "Google Test"}
+
+    monkeypatch.setattr(auth, "verify_google_identity", verify)
+
+    async def start(client):
+        response = await client.get("/api/v1/auth/google/start", follow_redirects=False)
+        assert response.status_code == 303
+        params = parse_qs(urlsplit(response.headers["location"]).query)
+        assert set(params["scope"][0].split()) == {"openid", "email", "profile"}
+        assert params["code_challenge_method"] == ["S256"]
+        return params["state"][0]
+
+    callback = "/api/v1/integrations/google/callback"
+    state = await start(first)
+    rejected = await second.get(callback, params={"state": state, "code": "google-code"}, follow_redirects=False)
+    assert rejected.headers["location"].endswith("auth=expired")
+    assert verified == []
+    complete = await first.get(callback, params={"state": state, "code": "google-code"}, follow_redirects=False)
+    assert complete.status_code == 303
+    first_user = (await first.get("/api/v1/auth/me")).json()["user"]
+    assert first_user["email"] == "google-user@example.com"
+    replay = await first.get(callback, params={"state": state, "code": "google-code"}, follow_redirects=False)
+    assert replay.headers["location"].endswith("auth=expired")
+    assert len(verified) == 1
+
+    state = await start(second)
+    await second.get(callback, params={"state": state, "code": "second-google-code"}, follow_redirects=False)
+    assert (await second.get("/api/v1/auth/me")).json()["user"]["id"] == first_user["id"]
+    assert (await create_account(second, "existing@example.com")).status_code == 201
+    second.cookies.clear()
+    state = await start(second)
+    collision = await second.get(callback, params={"state": state, "code": "collision"}, follow_redirects=False)
+    assert collision.headers["location"].endswith("auth=existing_account")
+    with Session(engine) as db:
+        assert db.query(User).count() == 2
+        assert db.query(CalendarConnection).count() == 0
+
+
+@pytest.mark.anyio
+async def test_calendar_consent_saves_tokens_for_its_account(account_clients, monkeypatch):
+    first, second, engine = account_clients
+    config = Settings(_env_file=None, google_client_id="test-client", google_client_secret="test-secret")
+    monkeypatch.setattr(google_identity, "get_settings", lambda: config)
+    monkeypatch.setattr(integrations, "is_google_configured", lambda: True)
+    monkeypatch.setattr(integrations, "sync_google_calendar", lambda *_args, **_kwargs: type("Run", (), {"status": "completed"})())
+    exchanges = []
+
+    def exchange(code):
+        exchanges.append(code)
+        return {"access_token": "provider-access", "refresh_token": "provider-refresh"}
+
+    monkeypatch.setattr(integrations, "exchange_code_for_tokens", exchange)
+    first_auth = (await create_account(first, "owner@example.com")).json()
+    assert (await create_account(second, "other@example.com")).status_code == 201
+    csrf = {"X-CSRF-Token": first_auth["csrf_token"]}
+    connected = await first.post("/api/v1/integrations/google/connect", headers=csrf)
+    state = parse_qs(urlsplit(connected.json()["auth_url"]).query)["state"][0]
+    callback = "/api/v1/integrations/google/callback"
+    rejected = await second.get(callback, params={"state": state, "code": "external-code"}, follow_redirects=False)
+    assert rejected.headers["location"].endswith("google=expired")
+    assert exchanges == []
+    approved = await first.get(callback, params={"state": state, "code": "external-code"}, follow_redirects=False)
+    assert approved.headers["location"].endswith("google=connected")
+    with Session(engine) as db:
+        connection = db.query(CalendarConnection).one()
+        assert connection.user_id == first_auth["user"]["id"]
+        assert connection.refresh_token_encrypted != "provider-refresh"
+        assert decrypt_secret(connection.refresh_token_encrypted) == "provider-refresh"
+    assert (await first.get("/api/v1/integrations/google/status")).json()["connection_status"] == "connected"
+    assert (await second.get("/api/v1/integrations/google/status")).json()["connection_status"] == "disconnected"
