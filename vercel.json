@@ -5,7 +5,7 @@
       "root": "frontend/",
       "framework": "vite",
       "rewrites": [
-        { "source": "/:page(tasks|calendar|subjects|notifications|integrations|account|privacidade)", "destination": "/index.html" }
+        { "source": "/:page(tasks|calendar|subjects|history|notifications|integrations|account|privacidade)", "destination": "/index.html" }
       ]
     },
     "backend": { "root": "backend/", "framework": "fastapi" }

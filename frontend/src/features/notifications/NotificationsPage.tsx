@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Bell, Check, RefreshCw } from "lucide-react";
 import { apiFetch, formatDateTime } from "../../lib/api";
-import { NotificationItem, SyncRun } from "../../types";
+import { NotificationItem, SyncRun, User } from "../../types";
 
-export function NotificationsPage() {
+export function NotificationsPage({ user }: { user: User }) {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
@@ -73,8 +74,10 @@ export function NotificationsPage() {
               <div>
                 <p className="text-sm font-medium text-ink">{n.title}</p>
                 <p className="text-xs text-muted mt-1">{n.body}</p>
+                {n.related_task_id && <Link className="mt-2 inline-block text-xs font-semibold text-accent hover:underline"
+                  to={`/tasks?task=${n.related_task_id}`} onClick={() => { if (!n.read_at) void markRead(n.id); }}>Abrir tarefa</Link>}
                 <p className="text-[11px] text-muted mt-1.5">
-                  {formatDateTime(n.created_at)}
+                  {formatDateTime(n.created_at, user.timezone)}
                   {n.webhook_sent ? " · Enviado ao Webhook" : ""}
                 </p>
               </div>

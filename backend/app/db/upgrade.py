@@ -1,0 +1,40 @@
+from sqlalchemy import inspect, or_, text
+from sqlalchemy.orm import Session
+
+from app.api.v1.endpoints.tasks import _sync_linked_event_for_task
+from app.db.base import Base
+from app.models.entities import CalendarEvent, Task
+
+
+def upgrade_schema(engine) -> None:
+    additions = {
+        "subjects": {"institution": "VARCHAR(120)"},
+        "tasks": {"reminder_minutes": "INTEGER"},
+        "activity_entries": {"institution": "VARCHAR(120)", "note": "TEXT"},
+        "calendar_events": {"series_id": "VARCHAR(36)", "series_index": "INTEGER"},
+    }
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(1000)"))
+        elif connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        inspector = inspect(connection)
+        backfill = False
+        for table, columns in additions.items():
+            if not inspector.has_table(table):
+                continue
+            existing = {column["name"] for column in inspector.get_columns(table)}
+            for name, column_type in columns.items():
+                if name not in existing:
+                    connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
+                    backfill |= table == "tasks" and name == "reminder_minutes"
+        Base.metadata.create_all(bind=connection)
+        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_calendar_events_series_id ON calendar_events (series_id)")
+        if backfill:
+            with Session(bind=connection) as db:
+                for task in db.query(Task).filter(or_(
+                    (Task.due_at.is_not(None) & Task.deleted_at.is_(None) & (Task.status != "completed")),
+                    db.query(CalendarEvent.id).filter(CalendarEvent.linked_task_id == Task.id).exists(),
+                )).yield_per(100):
+                    _sync_linked_event_for_task(db, task)
+                db.flush()

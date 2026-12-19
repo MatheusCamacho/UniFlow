@@ -75,15 +75,17 @@ class SubjectCreate(BaseModel):
     code: str | None = Field(default=None, max_length=60)
     professor: str | None = Field(default=None, max_length=160)
     term: str | None = Field(default=None, max_length=80)
+    institution: str | None = Field(default=None, max_length=120)
     color: str = Field(default="#365D73", pattern=r"^#[0-9A-Fa-f]{6}$")
     description: str | None = None
 
 
 class SubjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=160)
-    code: str | None = None
-    professor: str | None = None
-    term: str | None = None
+    code: str | None = Field(default=None, max_length=60)
+    professor: str | None = Field(default=None, max_length=160)
+    term: str | None = Field(default=None, max_length=80)
+    institution: str | None = Field(default=None, max_length=120)
     color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     description: str | None = None
     is_archived: bool | None = None
@@ -95,6 +97,7 @@ class SubjectOut(ORMModel):
     code: str | None
     professor: str | None
     term: str | None
+    institution: str | None
     color: str
     description: str | None
     is_archived: bool
@@ -112,7 +115,8 @@ class TaskCreate(BaseModel):
     status: TaskStatus = "pending"
     priority: TaskPriority = "normal"
     due_at: datetime | None = None
-    estimated_minutes: int | None = Field(default=None, gt=0)
+    estimated_minutes: int | None = Field(default=None, gt=0, le=1440)
+    reminder_minutes: int | None = Field(default=None, gt=0, le=10080)
     sync_due_to_google: bool = False
 
 
@@ -123,7 +127,8 @@ class TaskUpdate(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     due_at: datetime | None = None
-    estimated_minutes: int | None = Field(default=None, gt=0)
+    estimated_minutes: int | None = Field(default=None, gt=0, le=1440)
+    reminder_minutes: int | None = Field(default=None, gt=0, le=10080)
     sync_due_to_google: bool | None = None
 
 
@@ -136,20 +141,27 @@ class TaskOut(ORMModel):
     priority: str
     due_at: datetime | None
     estimated_minutes: int | None
+    reminder_minutes: int | None
     sync_due_to_google: bool
     completed_at: datetime | None
     created_at: datetime
+    updated_at: datetime
+    deleted_at: datetime | None
     subject: SubjectOut | None = None
+
+    @field_serializer("due_at", "completed_at", "created_at", "updated_at", "deleted_at")
+    def serialize_utc(self, value: datetime | None) -> datetime | None:
+        return ensure_utc(value)
 
 
 # --- Calendar Events ---
-EventType = Literal["class", "exam", "assignment", "academic", "personal", "other"]
+EventType = Literal["class", "exam", "assignment", "academic", "personal", "travel", "other"]
 
 
 class EventCreate(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     description: str | None = None
-    location: str | None = None
+    location: str | None = Field(default=None, max_length=240)
     subject_id: str | None = None
     event_type: EventType = "academic"
     all_day: bool = False
@@ -159,12 +171,14 @@ class EventCreate(BaseModel):
     end_date: date | None = None
     timezone: str = "America/Sao_Paulo"
     sync_to_google: bool = False
+    repeat_every: Literal["daily", "weekly", "biweekly"] | None = None
+    repeat_count: int = Field(default=1, ge=1, le=104)
 
     @field_validator("end_at")
     @classmethod
     def check_timed_range(cls, v, info):
         start_at = info.data.get("start_at")
-        if not info.data.get("all_day") and start_at and v and v <= start_at:
+        if not info.data.get("all_day") and start_at and v and ensure_utc(v) <= ensure_utc(start_at):
             raise ValueError("end_at deve ser posterior a start_at.")
         return v
 
@@ -172,7 +186,7 @@ class EventCreate(BaseModel):
 class EventUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
     description: str | None = None
-    location: str | None = None
+    location: str | None = Field(default=None, max_length=240)
     subject_id: str | None = None
     event_type: EventType | None = None
     all_day: bool | None = None
@@ -181,6 +195,7 @@ class EventUpdate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     sync_to_google: bool | None = None
+    timezone: str | None = None
 
 
 class EventGoogleSyncOut(BaseModel):
@@ -195,6 +210,8 @@ class EventOut(ORMModel):
     id: str
     subject_id: str | None
     linked_task_id: str | None
+    series_id: str | None
+    series_index: int | None
     title: str
     description: str | None
     location: str | None
@@ -209,9 +226,14 @@ class EventOut(ORMModel):
     sync_to_google: bool
     is_read_only: bool
     subject: SubjectOut | None = None
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: datetime | None
     google_sync: EventGoogleSyncOut | None = None
+    source_name: str | None = None
+    task_estimated_minutes: int | None = None
 
-    @field_serializer("start_at", "end_at")
+    @field_serializer("start_at", "end_at", "created_at", "updated_at", "deleted_at")
     def serialize_timed_event(self, value: datetime | None) -> datetime | None:
         return ensure_utc(value)
 
@@ -289,6 +311,9 @@ class NotificationOut(ORMModel):
 
 class DashboardOut(BaseModel):
     today_events: list[EventOut]
+    next_event: EventOut | None
+    today_tasks: list[TaskOut]
+    weekly_rescheduled: int
     overdue_tasks: list[TaskOut]
     upcoming_tasks: list[TaskOut]
     weekly_completed: int

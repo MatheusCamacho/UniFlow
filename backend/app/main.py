@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     auth,
     dashboard,
     events,
+    history,
     integrations,
     notifications,
     subjects,
@@ -17,7 +18,7 @@ from app.api.v1.endpoints import (
 )
 from app.core.config import get_settings
 from app.automation.worker import job_check_deadlines, job_sync_google, job_sync_ics
-from app.db.base import Base
+from app.db.upgrade import upgrade_schema
 from app.db.session import SessionLocal, engine
 from app.models import entities  # noqa: F401 — garante registro dos modelos
 
@@ -35,10 +36,7 @@ async def lifespan(app: FastAPI):
             Fernet(settings.token_encryption_key.encode("utf-8"))
         except ValueError:
             raise RuntimeError("Configure TOKEN_ENCRYPTION_KEY com uma chave Fernet válida.") from None
-    with engine.begin() as connection:
-        if connection.dialect.name == "postgresql":
-            connection.execute(text("SELECT pg_advisory_xact_lock(1000)"))
-        Base.metadata.create_all(bind=connection)
+    upgrade_schema(engine)
     yield
 
 
@@ -75,6 +73,7 @@ app.include_router(dashboard.router, prefix=API_PREFIX)
 app.include_router(subjects.router, prefix=API_PREFIX)
 app.include_router(tasks.router, prefix=API_PREFIX)
 app.include_router(events.router, prefix=API_PREFIX)
+app.include_router(history.router, prefix=API_PREFIX)
 app.include_router(integrations.router, prefix=API_PREFIX)
 app.include_router(notifications.router, prefix=API_PREFIX)
 

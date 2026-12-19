@@ -1,148 +1,126 @@
-import { FormEvent, useEffect, useState } from "react";
-import { Archive, Plus } from "lucide-react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { Archive, Pencil, Plus, RotateCcw } from "lucide-react";
 import { apiFetch } from "../../lib/api";
+import { matches, subjectLabel } from "../../lib/planning";
 import { Subject } from "../../types";
 
-const PALETTE = ["#365D73", "#52745D", "#8A6B42", "#7C4D59", "#4F5D6B", "#6A5B7B"];
+const empty = { name: "", institution: "", professor: "", term: "", code: "", description: "", color: "#365D73" };
+const fields = [
+  ["name", "Nome da disciplina", 160], ["institution", "Instituição ou curso", 120], ["term", "Semestre", 80],
+  ["professor", "Docente", 120], ["code", "Código ou turma", 40],
+] as const;
 
 export function SubjectsPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [name, setName] = useState("");
-  const [professor, setProfessor] = useState("");
-  const [term, setTerm] = useState("");
-  const [color, setColor] = useState(PALETTE[0]);
+  const [form, setForm] = useState(empty);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [archived, setArchived] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const editor = useRef<HTMLFormElement>(null);
 
   async function load() {
-    setSubjects(await apiFetch<Subject[]>("/subjects"));
+    setSubjects(await apiFetch<Subject[]>("/subjects?include_archived=true"));
   }
 
-  useEffect(() => {
-    load().catch((err: Error) => setError(err.message));
-  }, []);
+  useEffect(() => { load().catch((err: Error) => setError(err.message)); }, []);
 
-  async function handleCreate(e: FormEvent) {
-    e.preventDefault();
-    if (name.trim().length < 2) { setError("Digite um nome com pelo menos dois caracteres."); return; }
+  async function perform(action: () => Promise<unknown>, message: string, onSaved?: () => void) {
     setError("");
+    setNotice("");
     setSaving(true);
     try {
-      await apiFetch("/subjects", {
-        method: "POST",
-        body: JSON.stringify({ name: name.trim(), professor: professor.trim() || null, term: term.trim() || null, color }),
-      });
-      setName("");
-      setProfessor("");
+      await action();
+      setNotice(message);
+      onSaved?.();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível criar a disciplina.");
+      setError(err instanceof Error ? err.message : "Não foi possível salvar a disciplina.");
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleArchive(id: string) {
-    setError("");
-    try {
-      await apiFetch(`/subjects/${id}`, { method: "DELETE" });
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível arquivar a disciplina.");
-    }
+  function reset() {
+    setEditing(null);
+    setForm(empty);
   }
 
-  return (
-    <div className="space-y-8">
-      <header className="pb-5 border-b border-line">
-        <h1 className="page-heading">Disciplinas</h1>
-      </header>
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const payload = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim() || null]));
+    await perform(() => apiFetch(editing ? `/subjects/${editing}` : "/subjects", {
+      method: editing ? "PATCH" : "POST", body: JSON.stringify(payload),
+    }), editing ? "Disciplina atualizada." : "Disciplina criada.", reset);
+  }
 
+  function open(subject: Subject) {
+    setForm({
+      name: subject.name, institution: subject.institution ?? "", term: subject.term ?? "", professor: subject.professor ?? "",
+      code: subject.code ?? "", description: subject.description ?? "", color: subject.color,
+    });
+    setEditing(subject.id);
+    editor.current?.scrollIntoView({ block: "start" });
+    editor.current?.querySelector("input")?.focus({ preventScroll: true });
+  }
+
+  const visible = subjects.filter((subject) => subject.is_archived === archived &&
+    matches(query, subjectLabel(subject), subject.professor, subject.description));
+
+  return (
+    <div className="space-y-5">
+      <header className="page-header"><h1 className="page-heading">Disciplinas</h1></header>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
-      <form onSubmit={handleCreate} className="panel p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <input
-            type="text"
-            required
-            aria-label="Nome da disciplina"
-            maxLength={160}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Nome da disciplina"
-            className="md:col-span-5 px-3 py-2 bg-paper border border-line text-sm"
-          />
-          <input
-            type="text"
-            value={professor}
-            aria-label="Professor"
-            maxLength={120}
-            onChange={(e) => setProfessor(e.target.value)}
-            placeholder="Professor(a)"
-            className="md:col-span-4 px-3 py-2 bg-paper border border-line text-sm"
-          />
-          <input
-            type="text"
-            value={term}
-            aria-label="Semestre"
-            maxLength={80}
-            onChange={(e) => setTerm(e.target.value)}
-            placeholder="Semestre (ex: 2026/2)"
-            className="md:col-span-3 px-3 py-2 bg-paper border border-line text-sm"
-          />
+      {notice && <p className="notice" role="status">{notice}</p>}
+      <form ref={editor} onSubmit={save} className="panel space-y-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="section-heading">{editing ? "Editar disciplina" : "Nova disciplina"}</h2>
+          {editing && <button type="button" className="button" onClick={reset}>Cancelar edição</button>}
         </div>
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted">Cor:</span>
-            {PALETTE.map((hex, index) => (
-              <button
-                key={hex}
-                type="button"
-                aria-label={["Azul", "Verde", "Ocre", "Vinho", "Cinza", "Lilás"][index]}
-                aria-pressed={color === hex}
-                onClick={() => setColor(hex)}
-                style={{ backgroundColor: hex }}
-                className={`w-5 h-5 rounded-full ${
-                  color === hex ? "ring-2 ring-offset-2 ring-ink" : ""
-                }`}
-              />
-            ))}
-          </div>
-          <button
-            type="submit"
-            disabled={saving}
-            className="button button-primary"
-          >
-            <Plus className="w-4 h-4" />
-            {saving ? "Salvando…" : "Criar disciplina"}
-          </button>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {fields.map(([key, label, max]) => <label key={key} className="form-label">{label}
+            <input className="field" required={key === "name"} minLength={key === "name" ? 2 : undefined} maxLength={max}
+              list={key === "institution" ? "institutions" : undefined} value={form[key]}
+              onChange={(event) => setForm({ ...form, [key]: event.target.value })} />
+          </label>)}
+          <datalist id="institutions">{[...new Set(subjects.flatMap((subject) => subject.institution ? [subject.institution] : []))].map((name) =>
+            <option key={name} value={name} />)}</datalist>
+          <label className="form-label">Cor
+            <input type="color" className="field min-h-11" value={form.color} onChange={(event) => setForm({ ...form, color: event.target.value })} />
+          </label>
         </div>
+        <label className="form-label">Observações
+          <textarea className="field" rows={2} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+        </label>
+        <button className="button button-primary" disabled={saving}>{editing ? <Pencil size={16} /> : <Plus size={16} />}
+          {editing ? "Salvar alterações" : "Criar disciplina"}</button>
       </form>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {subjects.length === 0 && !error && <p className="panel p-5 text-sm text-muted">Nenhuma disciplina cadastrada.</p>}
-        {subjects.map((s) => (
-          <div key={s.id} className="bg-surface border border-line p-5 flex justify-between items-start gap-4">
-            <div className="flex gap-3">
-              <span
-                className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
-                style={{ backgroundColor: s.color }}
-              />
-              <div>
-                <h2 className="font-editorial text-lg font-semibold leading-snug">{s.name}</h2>
-                <p className="text-xs text-muted mt-1">
-                  {s.professor || "Docente não informado"} {s.term ? `· ${s.term}` : ""}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => handleArchive(s.id)}
-              title="Arquivar disciplina"
-              className="text-muted hover:text-danger p-1"
-            >
-              <Archive className="w-4 h-4" />
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="field min-w-48 flex-1" type="search" aria-label="Buscar disciplinas" placeholder="Buscar disciplinas" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <button type="button" className="choice" aria-pressed={!archived} onClick={() => setArchived(false)}>Ativas</button>
+        <button type="button" className="choice" aria-pressed={archived} onClick={() => setArchived(true)}>Arquivadas</button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {!visible.length && !error && <p className="panel p-5 text-sm text-muted">Nenhuma disciplina encontrada.</p>}
+        {visible.map((subject) => <article key={subject.id} className="panel flex items-start justify-between gap-3 p-4">
+          <div className="min-w-0 border-s-[3px] ps-3" style={{ borderColor: subject.color }}>
+            <h2 className="break-words font-semibold">{subject.name}</h2>
+            <p className="text-xs text-muted">{[subject.institution, subject.term, subject.code, subject.professor].filter(Boolean).join(" · ")}</p>
+            {subject.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{subject.description}</p>}
+          </div>
+          <div className="flex shrink-0">
+            <button type="button" className="icon-button" onClick={() => open(subject)} aria-label={`Editar ${subject.name}`}><Pencil size={16} /></button>
+            <button type="button" className="icon-button" disabled={saving} aria-label={`${archived ? "Restaurar" : "Arquivar"} ${subject.name}`}
+              onClick={() => perform(() => apiFetch(`/subjects/${subject.id}`, {
+                method: "PATCH", body: JSON.stringify({ is_archived: !archived }),
+              }), archived ? "Disciplina restaurada." : "Disciplina arquivada.")}>
+              {archived ? <RotateCcw size={16} /> : <Archive size={16} />}
             </button>
           </div>
-        ))}
+        </article>)}
       </div>
     </div>
   );

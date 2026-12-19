@@ -41,11 +41,12 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return res.json();
 }
 
-export function formatDateTime(iso: string | null): string {
+export function formatDateTime(iso: string | null, timeZone?: string): string {
   if (!iso) return "Sem prazo";
   const date = new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(iso) ? iso : `${iso}Z`);
   if (Number.isNaN(date.getTime())) return "Data indisponível";
   return new Intl.DateTimeFormat("pt-BR", {
+    timeZone,
     day: "2-digit",
     month: "short",
     hour: "2-digit",

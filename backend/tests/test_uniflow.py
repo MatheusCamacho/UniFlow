@@ -491,3 +491,107 @@ def test_additional_google_calendar_imports_events_without_affecting_primary(
     assert trigger_google_sync(user=demo_user, db=db_session).status == "completed"
     assert extra_cursors == [None, "extra-cursor"]
     assert [event.title for event in list_events(user=demo_user, db=db_session)] == ["Evento no calendário principal"]
+
+
+def test_deadline_agenda_and_dashboard_survive_many_overdue_items(db_session, demo_user, monkeypatch):
+    from app.api.v1.endpoints import dashboard
+    from app.api.v1.endpoints.tasks import delete_task, restore_task, update_task
+    from app.schemas.dto import TaskUpdate
+
+    now = datetime(2026, 12, 19, 13, tzinfo=timezone.utc)
+    monkeypatch.setattr(dashboard, "utcnow", lambda: now)
+    for index in range(9):
+        create_task(TaskCreate(title=f"Atrasada {index}", due_at=now - timedelta(days=1)), demo_user, db_session)
+    task = create_task(TaskCreate(title="Entrega de hoje", due_at=now + timedelta(hours=2), priority="urgent"), demo_user, db_session)
+    projected = next(event for event in list_events(user=demo_user, db=db_session) if event.linked_task_id == task.id)
+    assert projected.end_at is None and not projected.sync_to_google
+    data = get_dashboard(demo_user, db_session)
+    assert data.overdue_count == 9
+    assert [row.id for row in data.today_tasks] == [task.id]
+    assert not data.today_events
+    update_task(task.id, TaskUpdate(status="completed"), demo_user, db_session)
+    assert not any(event.linked_task_id == task.id for event in list_events(user=demo_user, db=db_session))
+    update_task(task.id, TaskUpdate(status="pending"), demo_user, db_session)
+    delete_task(task.id, demo_user, db_session)
+    restore_task(task.id, demo_user, db_session)
+    assert [event.id for event in list_events(user=demo_user, db=db_session) if event.linked_task_id == task.id] == [projected.id]
+
+
+def test_manual_series_scopes_and_dst(db_session, demo_user):
+    from app.api.v1.endpoints.events import delete_event, restore_event
+
+    series = create_event(EventCreate(
+        title="Aula Redes", timezone="America/New_York", repeat_every="weekly", repeat_count=3,
+        start_at=datetime.fromisoformat("2026-03-02T09:00-05:00"), end_at=datetime.fromisoformat("2026-03-02T10:00-05:00"),
+    ), demo_user, db_session)
+    events = list_events(user=demo_user, db=db_session)
+    assert [event.series_id for event in events] == [series.series_id] * 3
+    assert [event.start_at.hour for event in events] == [14, 13, 13]
+    update_event(events[1].id, EventUpdate(title="Aula Redes II"), demo_user, db_session, scope="following")
+    assert [event.title for event in list_events(user=demo_user, db=db_session)] == ["Aula Redes", "Aula Redes II", "Aula Redes II"]
+    delete_event(events[0].id, demo_user, db_session)
+    delete_event(events[1].id, demo_user, db_session, scope="following")
+    assert not list_events(user=demo_user, db=db_session)
+    restore_event(events[1].id, demo_user, db_session, scope="all")
+    assert [event.id for event in list_events(user=demo_user, db=db_session)] == [events[1].id, events[2].id]
+
+
+def test_ics_series_includes_overrides_exdates_rdates_and_is_idempotent(db_session, demo_user):
+    source = CalendarSource(user_id=demo_user.id, name="Faculdade", source_type="upload")
+    db_session.add(source)
+    db_session.commit()
+    content = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//UniFlow Tests//PT",
+        "BEGIN:VEVENT", "UID:aula@example.com", "DTSTAMP:20260201T000000Z",
+        "DTSTART;TZID=America/New_York:20260302T090000", "DURATION:PT90M",
+        "RRULE:FREQ=WEEKLY;COUNT=4", "EXDATE;TZID=America/New_York:20260316T090000",
+        "RDATE;TZID=America/New_York:20260324T090000", "SUMMARY:Aula de Marcha",
+        "DESCRIPTION:Material para revisão", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:aula@example.com", "RECURRENCE-ID;TZID=America/New_York:20260309T090000",
+        "DTSTART;TZID=America/New_York:20260310T110000", "SUMMARY:Aula remarcada", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:aula@example.com", "RECURRENCE-ID;TZID=America/New_York:20260323T090000",
+        "STATUS:CANCELLED", "END:VEVENT", "END:VCALENDAR", "",
+    ]).encode()
+    run = import_ics_content(db_session, demo_user.id, source, content)
+    assert (run.status, run.items_created) == ("completed", 3)
+    events = list_events(user=demo_user, db=db_session)
+    assert [event.start_at.day for event in events] == [2, 10, 24]
+    assert [event.start_at.hour for event in events] == [14, 15, 13]
+    assert {event.description for event in events} == {"Material para revisão"}
+    assert {event.source_name for event in events} == {"Faculdade"}
+    assert all((event.end_at - event.start_at) == timedelta(minutes=90) for event in events)
+    again = import_ics_content(db_session, demo_user.id, source, content)
+    assert (again.items_created, again.items_updated, again.items_deleted, again.items_unchanged) == (0, 0, 0, 3)
+    unsupported = content.replace(b"FREQ=WEEKLY", b"FREQ=MINUTELY")
+    assert import_ics_content(db_session, demo_user.id, source, unsupported).status == "failed"
+    assert [item.id for item in list_events(user=demo_user, db=db_session)] == [item.id for item in events]
+
+
+def test_additive_upgrade_backfills_existing_tasks(tmp_path):
+    from sqlalchemy import inspect, text
+    from sqlalchemy.orm import Session
+    from app.db.upgrade import upgrade_schema
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        user = User(email="legacy@example.com", display_name="Conta anterior", password_hash="unused")
+        db.add(user)
+        db.flush()
+        task = Task(user_id=user.id, title="Prazo anterior", due_at=utcnow())
+        db.add(task)
+        db.commit()
+        task_id = task.id
+    with engine.begin() as conn:
+        conn.execute(text("DROP INDEX IF EXISTS ix_calendar_events_series_id"))
+        for table, fields in (("subjects", ["institution"]), ("calendar_events", ["series_id", "series_index"]), ("tasks", ["reminder_minutes"])):
+            for field in fields:
+                conn.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {field}")
+    upgrade_schema(engine)
+    upgrade_schema(engine)
+    assert "institution" in {column["name"] for column in inspect(engine).get_columns("subjects")}
+    with Session(engine) as db:
+        event = db.query(CalendarEvent).filter_by(linked_task_id=task_id).one()
+        assert event.end_at is None
+        assert event.deleted_at is None
+        assert event.sync_to_google is False

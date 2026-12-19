@@ -177,3 +177,37 @@ async def test_calendar_consent_saves_tokens_for_its_account(account_clients, mo
         assert decrypt_secret(connection.refresh_token_encrypted) == "provider-refresh"
     assert (await first.get("/api/v1/integrations/google/status")).json()["connection_status"] == "connected"
     assert (await second.get("/api/v1/integrations/google/status")).json()["connection_status"] == "disconnected"
+
+
+@pytest.mark.anyio
+async def test_activity_and_exports_are_private_and_support_restoration(account_clients):
+    from icalendar import Calendar
+
+    first, second, _ = account_clients
+    registration = await create_account(first, "history@example.com")
+    await create_account(second, "stranger@example.com")
+    csrf = {"X-CSRF-Token": registration.json()["csrf_token"]}
+    subject = (await first.post("/api/v1/subjects", headers=csrf, json={
+        "name": "Redes", "institution": "Faculdade Norte", "term": "2026/2",
+    })).json()
+    created = await first.post("/api/v1/tasks", headers=csrf, json={
+        "title": "Revisão", "subject_id": subject["id"], "description": "=1+1",
+        "due_at": "2026-12-21T10:00:00-03:00", "estimated_minutes": 45, "reminder_minutes": 60,
+    })
+    assert created.status_code == 201, created.text
+    task_id = created.json()["id"]
+    assert (await first.delete(f"/api/v1/tasks/{task_id}", headers=csrf)).status_code == 204
+    assert (await second.get("/api/v1/history")).json() == []
+    matches = (await first.get("/api/v1/history", params={"q": "revisao faculdade sul"})).json()
+    assert matches == []
+    matches = (await first.get("/api/v1/history", params={"q": "revisao norte", "kind": "task"})).json()
+    assert [item["action"] for item in matches] == ["deleted", "created"]
+    assert (await second.get("/api/v1/history/export/json")).json()["tasks"] == []
+    exported = (await first.get("/api/v1/history/export/json")).json()
+    assert exported["tasks"][0]["deleted_at"]
+    assert exported["activity"][-1]["institution"] == "Faculdade Norte"
+    assert "'=1+1" in (await first.get("/api/v1/history/export/csv")).text
+    assert not Calendar.from_ical((await first.get("/api/v1/history/export/ics")).content).walk("VTODO")
+    assert (await first.post(f"/api/v1/tasks/{task_id}/restore", headers=csrf)).status_code == 200
+    todos = Calendar.from_ical((await first.get("/api/v1/history/export/ics")).content).walk("VTODO")
+    assert len(todos) == 1 and str(todos[0]["summary"]) == "Revisão"

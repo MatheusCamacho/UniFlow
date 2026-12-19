@@ -1,28 +1,42 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, CalendarDays, CheckCircle2, CircleAlert, ListTodo, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Bell, CalendarDays, Plus, RefreshCw } from "lucide-react";
 import { apiFetch, formatDateTime } from "../../lib/api";
+import { effortLabel, instant, subjectLabel, wallTime } from "../../lib/planning";
 import { DashboardData, SyncRun, Task, User } from "../../types";
 
 const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
-const time = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+function TaskList({ tasks, zone, empty }: { tasks: Task[]; zone: string; empty: string }) {
+  if (!tasks.length) return <p className="rounded-lg bg-paper p-3 text-sm text-muted">{empty}</p>;
+  return <ul className="divide-y divide-line">
+    {tasks.map((task) => <li key={task.id}>
+      <Link className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-3 text-sm hover:text-accent" to={`/tasks?task=${task.id}`}>
+        <div className="min-w-0" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 8 } : undefined}>
+          <p className="break-words font-semibold">{task.title}</p>
+          <p className="text-xs text-muted">{[task.subject && subjectLabel(task.subject), priorities[task.priority],
+            task.estimated_minutes && effortLabel(task.estimated_minutes)].filter(Boolean).join(" · ")}</p>
+        </div>
+        <span className="text-xs text-muted">{formatDateTime(task.due_at, zone)}</span>
+      </Link>
+    </li>)}
+  </ul>;
+}
 
 export function DashboardPage({ user }: { user: User }) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
+  const [notice, setNotice] = useState("");
 
   async function load() {
     setData(await apiFetch<DashboardData>("/dashboard"));
   }
 
-  useEffect(() => {
-    load().catch((err: Error) => setNotice({ message: err.message, error: true }));
-  }, []);
+  useEffect(() => { load().catch((err: Error) => setNotice(err.message)); }, []);
 
   async function refresh() {
     setSyncing(true);
-    setNotice(null);
+    setNotice("");
     try {
       const [deadlines, calendar] = await Promise.all([
         apiFetch<SyncRun>("/integrations/deadlines/check", { method: "POST" }),
@@ -31,10 +45,9 @@ export function DashboardPage({ user }: { user: User }) {
           : Promise.resolve(null),
       ]);
       await load();
-      const error = calendar?.error_summary || deadlines.error_summary;
-      setNotice({ message: error || (calendar ? "Agenda e prazos atualizados." : "Prazos atualizados."), error: !!error });
+      setNotice(calendar?.error_summary || deadlines.error_summary || "Resumo atualizado.");
     } catch (err) {
-      setNotice({ message: err instanceof Error ? err.message : "Erro ao atualizar o resumo.", error: true });
+      setNotice(err instanceof Error ? err.message : "Erro ao atualizar o resumo.");
     } finally {
       setSyncing(false);
     }
@@ -43,95 +56,84 @@ export function DashboardPage({ user }: { user: User }) {
   const today = new Intl.DateTimeFormat("pt-BR", {
     weekday: "long", day: "numeric", month: "long", timeZone: user.timezone,
   }).format(new Date());
+  const day = wallTime(new Date(), user.timezone).slice(0, 10);
   const firstName = user.display_name.trim().split(/\s+/)[0];
-  const tasks = data ? [...data.overdue_tasks, ...data.upcoming_tasks].slice(0, 8) : [];
-  const connected = data?.google_status.connection_status === "connected";
+  const taskEffort = data?.today_tasks.reduce((total, task) => total + (task.estimated_minutes ?? 0), 0) ?? 0;
+  const unestimated = data?.today_tasks.filter((task) => task.estimated_minutes === null).length ?? 0;
+  const next = data?.next_event;
+  const nextDay = next?.all_day ? next.start_date : next?.start_at ? wallTime(instant(next.start_at), user.timezone).slice(0, 10) : null;
 
-  return (
-    <div className="space-y-5">
-      <header className="dashboard-hero flex flex-wrap items-end justify-between gap-5">
-        <div>
-          <p className="text-sm font-medium text-[#e5dbff] first-letter:uppercase">{today}</p>
-          <h1 className="mt-2 text-3xl font-bold sm:text-4xl">Olá, {firstName}</h1>
-          {data && <p className="mt-2 text-sm text-[#e5dbff]">
-            {data.today_events.length === 1 ? "1 compromisso hoje" : `${data.today_events.length} compromissos hoje`}
-            {" · "}
-            {data.weekly_pending === 1 ? "1 tarefa pendente" : `${data.weekly_pending} tarefas pendentes`}
-          </p>}
-        </div>
+  return <div className="space-y-5">
+    <header className="dashboard-hero flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p className="text-sm font-medium text-[#e5dbff] first-letter:uppercase">{today}</p>
+        <h1 className="mt-2 text-3xl font-bold sm:text-4xl">Olá, {firstName}</h1>
+        {data && <p className="mt-2 text-sm text-[#e5dbff]">
+          {data.today_events.length} {data.today_events.length === 1 ? "compromisso" : "compromissos"} e {data.today_tasks.length} {data.today_tasks.length === 1 ? "entrega" : "entregas"} pela frente hoje
+        </p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Link className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" to="/tasks?new=1"><Plus size={17} />Anotar tarefa</Link>
         <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing}>
           <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando…" : "Atualizar"}
         </button>
-      </header>
-
-      {notice && <p role="status" className={`notice ${notice.error ? "notice-error" : ""}`}>{notice.message}</p>}
-      {!data ? (!notice && <p className="text-sm text-muted">Carregando resumo…</p>) : (
-        <>
-          <section aria-label="Resumo de tarefas" className="grid grid-cols-3 gap-2.5 sm:gap-4">
-            {[
-              { label: "Pendentes", value: data.weekly_pending, icon: ListTodo, colors: "" },
-              { label: "Atrasadas", value: data.overdue_count, icon: CircleAlert, colors: "bg-rose-50 text-danger" },
-              { label: "Concluídas (7 dias)", value: data.weekly_completed, icon: CheckCircle2, colors: "bg-emerald-50 text-success" },
-            ].map(({ label, value, icon: Icon, colors }) => (
-              <Link key={label} to="/tasks" className="panel flex min-w-0 flex-col items-start gap-2 p-3 hover:border-accent sm:flex-row sm:items-center sm:gap-3 sm:p-4">
-                <span className={`stat-icon ${colors}`}><Icon size={19} /></span>
-                <div className="min-w-0">
-                  <p className="text-xl font-bold tabular-nums">{value}</p>
-                  <p className="break-words text-xs text-muted sm:text-sm">{label}</p>
-                </div>
+      </div>
+    </header>
+    {notice && <p role="status" className="notice">{notice}</p>}
+    {!data ? (!notice && <p className="text-sm text-muted">Carregando resumo…</p>) : <>
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <section className="panel p-4 sm:p-5">
+          <h2 className="section-heading">Entregas de hoje</h2>
+          {taskEffort > 0 && <p className="my-2 text-xs text-muted">{effortLabel(taskEffort)} de esforço estimado{unestimated ? ` · ${unestimated} sem estimativa` : ""}</p>}
+          <div className="mt-3"><TaskList tasks={data.today_tasks} zone={user.timezone} empty="Nenhum prazo restante hoje." /></div>
+        </section>
+        <section className="panel p-4 sm:p-5">
+          <h2 className="section-heading">Próximo compromisso</h2>
+          {next ? <Link to={`/calendar?event=${next.id}`} className="mt-3 block rounded-lg bg-accent-soft p-3 hover:text-accent">
+            <p className="break-words font-bold">{next.title}</p>
+            <p className="mt-1 text-sm">{[next.all_day && nextDay ? new Intl.DateTimeFormat("pt-BR", {
+              dateStyle: "short", timeZone: "UTC",
+            }).format(new Date(nextDay + "T00:00Z")) + " · Dia inteiro" : formatDateTime(next.start_at, user.timezone),
+            next.subject && subjectLabel(next.subject), next.location].filter(Boolean).join(" · ")}</p>
+          </Link> : <p className="mt-3 rounded-lg bg-paper p-3 text-sm text-muted">Nenhum compromisso futuro com data marcada.</p>}
+          <Link to="/calendar?view=week" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Planejar a semana <ArrowUpRight size={15} /></Link>
+        </section>
+        <section className="panel p-4 sm:p-5">
+          <h2 className="section-heading">Próximas entregas</h2>
+          <div className="mt-3"><TaskList tasks={data.upcoming_tasks} zone={user.timezone} empty="Nenhum prazo após hoje." /></div>
+        </section>
+        <section className="panel p-4 sm:p-5">
+          <h2 className="section-heading">Agenda de hoje</h2>
+          {data.today_events.length ? <ul className="mt-2 divide-y divide-line">
+            {data.today_events.map((event) => <li key={event.id}>
+              <Link className="flex gap-3 py-3 hover:text-accent" to={`/calendar?event=${event.id}`}>
+                <span className="w-20 shrink-0 text-xs font-semibold text-accent">{event.all_day ? "Dia inteiro" : event.start_at ? wallTime(instant(event.start_at), user.timezone).slice(11) : "Sem hora"}</span>
+                <span className="min-w-0 break-words text-sm font-semibold">{event.title}
+                  <span className="mt-1 block text-xs font-normal text-muted">{[event.subject && subjectLabel(event.subject), event.location].filter(Boolean).join(" · ")}</span>
+                </span>
               </Link>
-            ))}
-          </section>
-
-          <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_1fr]">
-            <section className="panel min-w-0 p-4 sm:p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="section-heading">Próximos prazos</h2>
-                <Link to="/tasks" className="inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Ver tarefas <ArrowUpRight size={15} /></Link>
-              </div>
-              {tasks.length === 0 ? <p className="rounded-xl bg-paper p-4 text-sm text-muted">Nenhuma tarefa pendente.</p> : (
-                <ul className="divide-y divide-line">
-                  {tasks.map((task) => {
-                    const overdue = data.overdue_tasks.some((item) => item.id === task.id);
-                    return <li key={task.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-3 text-sm">
-                      <div className="min-w-0">
-                        <p className="break-words font-semibold">{task.title}</p>
-                        <p className="mt-1 text-xs text-muted">{task.subject?.name || "Sem disciplina"} · {priorities[task.priority]}</p>
-                      </div>
-                      <span className={`text-xs ${overdue ? "font-semibold text-danger" : "text-muted"}`}>{overdue ? "Atrasada · " : ""}{formatDateTime(task.due_at)}</span>
-                    </li>;
-                  })}
-                </ul>
-              )}
-            </section>
-
-            <section className="panel min-w-0 p-4 sm:p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="section-heading">Agenda de hoje</h2>
-                <Link to="/calendar" className="inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Abrir agenda <ArrowUpRight size={15} /></Link>
-              </div>
-              {data.today_events.length === 0 ? (
-                <p className="flex items-center gap-2 rounded-xl bg-paper p-4 text-sm text-muted"><CalendarDays size={17} /> Nenhum compromisso para hoje.</p>
-              ) : (
-                <ul className="divide-y divide-line">
-                  {data.today_events.map((event) => <li key={event.id} className="flex items-start gap-3 py-3">
-                    <span className="w-[72px] shrink-0 rounded-lg bg-accent-soft px-1.5 py-1 text-center text-xs font-semibold text-accent">
-                      {event.all_day ? "Dia inteiro" : event.start_at ? time.format(new Date(event.start_at)) : "Sem hora"}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="break-words text-sm font-semibold">{event.title}</p>
-                      {event.location && <p className="mt-1 break-words text-xs text-muted">{event.location}</p>}
-                    </div>
-                  </li>)}
-                </ul>
-              )}
-              <Link to="/integrations" className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-muted hover:text-accent">
-                <span className={`h-2 w-2 rounded-full ${connected ? "bg-success" : "bg-muted"}`} /> Google Calendar {connected ? "conectado" : "desconectado"}
-              </Link>
-            </section>
+            </li>)}
+          </ul> : <p className="mt-3 flex items-center gap-2 rounded-lg bg-paper p-3 text-sm text-muted"><CalendarDays size={17} />Nenhum compromisso hoje.</p>}
+          <Link to={`/calendar?day=${day}`} className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Abrir agenda <ArrowUpRight size={15} /></Link>
+        </section>
+      </div>
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <section className="panel p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="section-heading">Atrasadas ({data.overdue_count})</h2>
+            {data.overdue_count > 3 && <Link className="text-sm font-semibold text-accent hover:underline" to="/tasks?status=overdue">Ver todas</Link>}
           </div>
-        </>
-      )}
-    </div>
-  );
+          <div className="mt-3"><TaskList tasks={data.overdue_tasks.slice(0, 3)} zone={user.timezone} empty="Nenhuma tarefa atrasada." /></div>
+        </section>
+        <section className="panel space-y-3 p-4 sm:p-5">
+          <h2 className="section-heading">Últimos 7 dias</h2>
+          <p className="text-sm">{data.weekly_completed} {data.weekly_completed === 1 ? "tarefa concluída" : "tarefas concluídas"} · {data.weekly_rescheduled} {data.weekly_rescheduled === 1 ? "prazo remarcado" : "prazos remarcados"}</p>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/history" className="button">Abrir histórico</Link>
+            <Link to="/notifications" className="button"><Bell size={16} />{data.unread_notifications ? `${data.unread_notifications} avisos novos` : "Avisos"}</Link>
+          </div>
+        </section>
+      </div>
+    </>}
+  </div>;
 }

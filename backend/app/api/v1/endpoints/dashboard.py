@@ -7,7 +7,7 @@ from app.api.deps import get_current_user
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
 from app.integrations.google_calendar import google_connection, is_google_configured
-from app.models.entities import CalendarEvent, Notification, Task, User
+from app.models.entities import ActivityEntry, CalendarEvent, Notification, Task, User
 from app.schemas.dto import DashboardOut, GoogleStatusOut
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
@@ -44,7 +44,18 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
             and (ensure_utc(ev.start_at) >= day_start or (ev.end_at and ensure_utc(ev.end_at) > day_start))
         )
     ]
+    today_events = [event for event in today_events if not event.linked_task_id]
     today_events.sort(key=lambda e: ensure_utc(e.start_at) or day_start)
+
+    future = [
+        (max(local_start, ensure_utc(event.start_at)) if event.start_at else
+         local_start + timedelta(days=(event.start_date - local_date).days), event)
+        for event in all_events if not event.linked_task_id and (
+            (event.start_at and ensure_utc(event.start_at) >= now)
+            or (event.all_day and event.start_date and event.start_date > local_date)
+        )
+    ]
+    next_event = min(future, key=lambda pair: pair[0])[1] if future else None
 
     all_tasks = (
         db.query(Task)
@@ -64,6 +75,12 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
         if t.status != "completed" and (t.due_at is None or ensure_utc(t.due_at) >= now)
     ]
     upcoming_tasks.sort(key=lambda t: ensure_utc(t.due_at) or (now + timedelta(days=3650)))
+
+    today_tasks = [task for task in upcoming_tasks if task.due_at and ensure_utc(task.due_at) < day_end]
+    upcoming_tasks = [task for task in upcoming_tasks if task.due_at and ensure_utc(task.due_at) >= day_end]
+    weekly_rescheduled = db.query(ActivityEntry).filter(
+        ActivityEntry.user_id == user.id, ActivityEntry.action == "rescheduled", ActivityEntry.created_at >= week_ago,
+    ).count()
 
     weekly_completed = sum(
         1 for t in all_tasks
@@ -93,6 +110,9 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
 
     return DashboardOut(
         today_events=today_events,
+        next_event=next_event,
+        today_tasks=today_tasks,
+        weekly_rescheduled=weekly_rescheduled,
         overdue_tasks=overdue_tasks,
         upcoming_tasks=upcoming_tasks[:8],
         weekly_completed=weekly_completed,

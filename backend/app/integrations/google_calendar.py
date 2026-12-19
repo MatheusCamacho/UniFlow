@@ -171,7 +171,7 @@ def _to_google_payload(event: CalendarEvent, *, patch: bool = False) -> dict:
         payload["end"] = {"date": end_d.isoformat()}
     else:
         start_dt = ensure_utc(event.start_at) or utcnow()
-        end_dt = ensure_utc(event.end_at) or (start_dt + timedelta(hours=1))
+        end_dt = ensure_utc(event.end_at) or (start_dt + (timedelta(minutes=5) if event.linked_task_id else timedelta(hours=1)))
         payload["start"] = {
             "dateTime": start_dt.astimezone(timezone.utc).isoformat(),
             "timeZone": event.timezone,
@@ -192,9 +192,9 @@ def _parse_iso_datetime(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
-def _insert_google_event(conn: CalendarConnection, url: str, event: CalendarEvent) -> dict:
+def _insert_google_event(conn: CalendarConnection, url: str, event: CalendarEvent, remote_id: str | None = None) -> dict:
     payload = _to_google_payload(event)
-    event_id = event.id.replace("-", "")
+    event_id = remote_id or event.id.replace("-", "")
     response = _google_events_request(conn, "POST", url, json_body={**payload, "id": event_id})
     if response.status_code == 409:
         # Uma tentativa anterior pode ter criado o evento antes de a resposta se perder.
@@ -297,10 +297,20 @@ def _pull_google_events(
                 )
                 .first()
             )
-            if mapping and mapping.event and mapping.event.sync_to_google and not mapping.event.is_read_only:
-                # Uma edição local pode ter chegado enquanto a consulta ao Google estava em andamento.
-                if mapping.last_synced_hash != compute_event_hash(mapping.event):
+            if mapping and mapping.event:
+                existing_event = mapping.event
+                if existing_event.linked_task_id:
+                    # A cópia do Google não altera o prazo local.
+                    if item.get("status") == "cancelled" and existing_event.sync_to_google and not existing_event.deleted_at:
+                        mapping.last_synced_hash = None
                     continue
+                if not existing_event.is_read_only:
+                    if existing_event.origin == "uniflow" and not existing_event.sync_to_google:
+                        # Pausar a sincronização preserva os dois calendários.
+                        continue
+                    if existing_event.sync_to_google and mapping.last_synced_hash != compute_event_hash(existing_event):
+                        # Uma edição local pode ter chegado durante a consulta ao Google.
+                        continue
 
             # Evento cancelado/apagado no Google
             if item.get("status") == "cancelled":
@@ -484,8 +494,14 @@ def sync_google_calendar(
                     f"{cal_url}/{mapping.external_event_id}",
                     json_body=_to_google_payload(event, patch=True),
                 )
-                if resp.status_code == 200:
-                    remote = resp.json()
+                if resp.status_code in (200, 404, 410):
+                    if resp.status_code == 200:
+                        remote = resp.json()
+                    else:
+                        # O ID do evento excluído fica reservado no Google. A restauração usa outro ID estável.
+                        remote_id = uuid5(NAMESPACE_URL, f"uniflow:restore:{event.id}:{mapping.external_event_id}").hex
+                        remote = _insert_google_event(conn, cal_url, event, remote_id=remote_id)
+                        mapping.external_event_id = remote["id"]
                     mapping.remote_etag = remote.get("etag")
                     mapping.last_synced_hash = current_hash
                     run.items_updated += 1

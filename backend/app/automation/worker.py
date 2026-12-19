@@ -5,7 +5,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from sqlalchemy import text
 
 from app.core.config import get_settings
-from app.db.base import Base
+from app.db.upgrade import upgrade_schema
 from app.db.session import SessionLocal, engine
 from app.integrations.google_calendar import PRIMARY_CALENDAR, sync_google_calendar
 from app.integrations.ical_sync import sync_ics_url_source
@@ -88,7 +88,7 @@ def job_check_deadlines() -> None:
 
 def main() -> None:
     settings = get_settings()
-    Base.metadata.create_all(bind=engine)
+    upgrade_schema(engine)
 
     scheduler = BlockingScheduler(timezone=settings.default_timezone)
     scheduler.add_job(

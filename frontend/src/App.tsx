@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AndroidUpdateNotice } from "./components/AndroidDownload";
+import { HistoryPage } from "./features/history/HistoryPage";
 import { LoginPage } from "./features/auth/LoginPage";
 import { CalendarPage } from "./features/calendar/CalendarPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
@@ -56,10 +57,11 @@ export default function App() {
         <AndroidUpdateNotice release={androidUpdate} />
         <Routes>
           <Route path="/" element={<DashboardPage user={user} />} />
-          <Route path="/tasks" element={<TasksPage />} />
-          <Route path="/calendar" element={<CalendarPage />} />
+          <Route path="/tasks" element={<TasksPage key={user.id} user={user} />} />
+          <Route path="/calendar" element={<CalendarPage key={user.id} user={user} />} />
+          <Route path="/history" element={<HistoryPage user={user} />} />
           <Route path="/subjects" element={<SubjectsPage />} />
-          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/notifications" element={<NotificationsPage user={user} />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
           <Route path="/account" element={<AccountPage user={user} androidDownload={androidDownload} onSaved={setUser} onDeleted={() => {
             setCsrfToken("");

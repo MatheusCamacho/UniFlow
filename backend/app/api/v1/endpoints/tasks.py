@@ -1,7 +1,9 @@
-from datetime import timedelta
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
+from zoneinfo import ZoneInfo
 
+from app.activity import record_activity
 from app.api.deps import get_current_user, require_owned_subject
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
@@ -12,29 +14,31 @@ router = APIRouter(prefix="/tasks", tags=["Tarefas"])
 
 
 def _sync_linked_event_for_task(db: Session, task: Task) -> None:
-    """Mantém um evento no calendário vinculado ao prazo da tarefa quando habilitado."""
+    """Mantém a marca de prazo local das tarefas abertas."""
     existing = (
         db.query(CalendarEvent)
         .filter(CalendarEvent.linked_task_id == task.id, CalendarEvent.user_id == task.user_id)
         .first()
     )
 
-    if task.deleted_at is not None or not task.due_at or not task.sync_due_to_google:
+    if task.deleted_at is not None or task.status == "completed" or not task.due_at:
         if existing and existing.deleted_at is None:
             existing.deleted_at = utcnow()
         return
 
     due_utc = ensure_utc(task.due_at)
-    start_at = due_utc - timedelta(hours=1)
-    end_at = due_utc
+    owner = db.get(User, task.user_id)
+    timezone = owner.timezone if owner else "America/Sao_Paulo"
+    title = f"[Entrega] {task.title}"[:200]
 
     if existing:
-        existing.title = f"[Entrega] {task.title}"
+        existing.title = title
         existing.description = task.description
         existing.subject_id = task.subject_id
-        existing.start_at = start_at
-        existing.end_at = end_at
-        existing.sync_to_google = True
+        existing.start_at = due_utc
+        existing.end_at = None
+        existing.timezone = timezone
+        existing.sync_to_google = task.sync_due_to_google
         existing.deleted_at = None
     else:
         db.add(
@@ -42,14 +46,14 @@ def _sync_linked_event_for_task(db: Session, task: Task) -> None:
                 user_id=task.user_id,
                 subject_id=task.subject_id,
                 linked_task_id=task.id,
-                title=f"[Entrega] {task.title}",
+                title=title,
                 description=task.description,
                 event_type="assignment",
                 all_day=False,
-                start_at=start_at,
-                end_at=end_at,
+                start_at=due_utc,
+                timezone=timezone,
                 origin="task",
-                sync_to_google=True,
+                sync_to_google=task.sync_due_to_google,
                 is_read_only=False,
             )
         )
@@ -60,13 +64,14 @@ def list_tasks(
     status_filter: str | None = None,
     priority: str | None = None,
     subject_id: str | None = None,
+    deleted: bool = False,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     q = (
         db.query(Task)
         .options(joinedload(Task.subject))
-        .filter(Task.user_id == user.id, Task.deleted_at.is_(None))
+        .filter(Task.user_id == user.id, Task.deleted_at.is_not(None) if deleted else Task.deleted_at.is_(None))
     )
     if status_filter:
         q = q.filter(Task.status == status_filter)
@@ -92,6 +97,7 @@ def create_task(
     db.add(task)
     db.flush()
     _sync_linked_event_for_task(db, task)
+    record_activity(db, user.id, "task", task, "created")
     db.commit()
     db.refresh(task)
     return task
@@ -108,22 +114,36 @@ def update_task(
         db.query(Task)
         .options(joinedload(Task.subject))
         .filter(Task.id == task_id, Task.user_id == user.id, Task.deleted_at.is_(None))
+        .with_for_update(of=Task)
         .first()
     )
     if not task:
         raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
 
     updates = payload.model_dump(exclude_unset=True)
+    if any(updates.get(field, True) is None for field in ("title", "status", "priority", "sync_due_to_google")):
+        raise HTTPException(422, "Os campos obrigatórios da tarefa não podem ficar vazios.")
+    old_status = task.status
+    old_due = ensure_utc(task.due_at)
     require_owned_subject(db, user.id, updates.get("subject_id"))
     if 'due_at' in updates:
         updates['due_at'] = ensure_utc(updates['due_at'])
     for field, value in updates.items():
         setattr(task, field, value)
 
-    if "status" in updates:
+    if task.status != old_status:
         task.completed_at = utcnow() if task.status == "completed" else None
 
     _sync_linked_event_for_task(db, task)
+    if old_due != ensure_utc(task.due_at):
+        def local_due(value: datetime | None) -> str:
+            return value.astimezone(ZoneInfo(user.timezone)).strftime("%d/%m/%Y %H:%M") if value else "Sem prazo"
+
+        record_activity(db, user.id, "task", task, "rescheduled", f"{local_due(old_due)} → {local_due(ensure_utc(task.due_at))}")
+    elif task.status == "completed" and old_status != task.status:
+        record_activity(db, user.id, "task", task, "completed")
+    elif updates:
+        record_activity(db, user.id, "task", task, "updated")
     db.commit()
     db.refresh(task)
     return task
@@ -135,10 +155,24 @@ def delete_task(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    task = db.query(Task).filter(Task.id == task_id, Task.user_id == user.id, Task.deleted_at.is_(None)).first()
+    task = db.query(Task).filter_by(id=task_id, user_id=user.id, deleted_at=None).with_for_update(of=Task).first()
     if not task:
         raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
 
     task.deleted_at = utcnow()
     _sync_linked_event_for_task(db, task)
+    record_activity(db, user.id, "task", task, "deleted")
     db.commit()
+
+
+@router.post("/{task_id}/restore", response_model=TaskOut)
+def restore_task(task_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    task = db.query(Task).filter_by(id=task_id, user_id=user.id).with_for_update(of=Task).first()
+    if not task:
+        raise HTTPException(404, "Tarefa não encontrada.")
+    if task.deleted_at is not None:
+        task.deleted_at = None
+        _sync_linked_event_for_task(db, task)
+        record_activity(db, user.id, "task", task, "restored")
+        db.commit()
+    return task

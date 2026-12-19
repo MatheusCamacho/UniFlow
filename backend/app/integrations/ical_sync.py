@@ -1,11 +1,14 @@
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from hashlib import sha256
 import ipaddress
 import logging
 import socket
 import ssl
 import time
 from urllib.parse import quote, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
+from dateutil.rrule import rruleset, rrulestr
 from icalendar import Calendar
 from sqlalchemy.orm import Session
 
@@ -19,6 +22,7 @@ from app.models.entities import (
     CalendarSource,
     ExternalEventMapping,
     SyncRun,
+    User,
 )
 
 logger = logging.getLogger("uniflow.ics")
@@ -146,15 +150,114 @@ def _classify_event_type(summary: str, categories: str) -> str:
     return "academic"
 
 
-def _normalize_dt(dt_val) -> tuple[bool, datetime | None, date | None]:
+def _normalize_dt(dt_val, floating_zone: ZoneInfo) -> tuple[bool, datetime | None, date | None]:
     """Normaliza DTSTART/DTEND do RFC 5545 diferenciando dia inteiro vs instante UTC."""
     if isinstance(dt_val, datetime):
         if dt_val.tzinfo is None:
-            dt_val = dt_val.replace(tzinfo=timezone(timedelta(hours=-3)))
+            dt_val = dt_val.replace(tzinfo=floating_zone)
         return False, dt_val.astimezone(timezone.utc), None
     if isinstance(dt_val, date):
         return True, None, dt_val
     return False, None, None
+
+
+class UnsupportedCalendar(ValueError):
+    pass
+
+
+def _date_values(component, name):
+    parts = component.get(name, [])
+    if not isinstance(parts, list):
+        parts = [parts]
+    return [value.dt for part in parts for value in part.dts]
+
+
+def _event_duration(component, start):
+    if component.get("dtend"):
+        return component.decoded("dtend") - start
+    if component.get("duration"):
+        return component.decoded("duration")
+    return timedelta(hours=1) if isinstance(start, datetime) else timedelta(days=1)
+
+
+def _as_datetime(value):
+    return value if isinstance(value, datetime) else datetime.combine(value, datetime.min.time())
+
+
+def _external_id(uid, instance=None):
+    key = uid if instance is None else f"{uid}::{instance.isoformat()}"
+    return key if len(key) <= 255 else "sha256:" + sha256(key.encode()).hexdigest()
+
+
+def _expand_events(calendar):
+    groups = {}
+    for component in calendar.walk("VEVENT"):
+        uid = str(component.get("uid") or "").strip()
+        if not uid:
+            raise UnsupportedCalendar("O calendário contém um evento sem identificador UID.")
+        groups.setdefault(uid, []).append(component)
+
+    occurrences = {}
+    bounded = False
+    for uid, components in groups.items():
+        main = next((item for item in components if not item.get("recurrence-id")), None)
+        if main is not None and str(main.get("status", "")).upper() == "CANCELLED":
+            continue
+        overrides = {}
+        for item in components:
+            instance = item.get("recurrence-id")
+            if instance:
+                if instance.params.get("RANGE"):
+                    raise UnsupportedCalendar("Este calendário altera todas as ocorrências futuras com RANGE. A importação foi interrompida.")
+                overrides[instance.dt] = item
+        if main is not None:
+            if not main.get("dtstart"):
+                raise UnsupportedCalendar("O calendário contém um evento sem data de início.")
+            first = main.decoded("dtstart")
+            duration = _event_duration(main, first)
+            rule = main.get("rrule")
+            dates = {first: duration}
+            if rule:
+                start = _as_datetime(first)
+                if isinstance(rule, list):
+                    raise UnsupportedCalendar("Uma série tem mais de uma regra de recorrência.")
+                if any(str(freq).upper() in {"SECONDLY", "MINUTELY", "HOURLY"} for freq in rule.get("FREQ", [])):
+                    raise UnsupportedCalendar("Recorrências com intervalos de segundos, minutos ou horas excedem o limite de importação.")
+                rules = rruleset()
+                rules.rrule(rrulestr(rule.to_ical().decode("ascii"), dtstart=start))
+                limit = max(datetime.now(start.tzinfo), start) + timedelta(days=548)
+                for index, occurrence in enumerate(rules):
+                    if occurrence > limit:
+                        bounded = True
+                        break
+                    if index >= 2500:
+                        raise UnsupportedCalendar("Uma série excede o limite de 2.500 ocorrências.")
+                    dates[occurrence if isinstance(first, datetime) else occurrence.date()] = duration
+            for value in _date_values(main, "rdate"):
+                if isinstance(value, tuple):
+                    added, end = value
+                    dates[added] = end if isinstance(end, timedelta) else end - added
+                else:
+                    dates[value] = duration
+            for value in _date_values(main, "exdate"):
+                dates.pop(value, None)
+            for instance, length in dates.items():
+                if instance not in overrides:
+                    occurrences[_external_id(uid, None if instance == first else instance)] = (main, None, instance, length)
+        else:
+            first = None
+
+        for instance, item in overrides.items():
+            if str(item.get("status", "")).upper() == "CANCELLED":
+                continue
+            start = item.decoded("dtstart") if item.get("dtstart") else instance
+            duration = _event_duration(item, start) if main is None or item.get("dtend") or item.get("duration") else _event_duration(main, first)
+            occurrences[_external_id(uid, None if instance == first else instance)] = (item, main, start, duration)
+
+        if len(occurrences) > 10000:
+            raise UnsupportedCalendar("O calendário excede o limite de 10.000 eventos por importação.")
+
+    return occurrences, bounded
 
 
 def import_ics_content(
@@ -172,35 +275,26 @@ def import_ics_content(
 
     try:
         cal = Calendar.from_ical(raw_bytes)
-        seen_uids: set[str] = set()
+        occurrences, bounded = _expand_events(cal)
+        owner = db.get(User, user_id)
+        zone = ZoneInfo(owner.timezone if owner else get_settings().default_timezone)
+        seen_uids = set(occurrences)
+        existing_mappings = db.query(ExternalEventMapping).filter_by(
+            provider="ics", calendar_source_id=source.id,
+        ).all()
+        mappings = {mapping.external_event_id: mapping for mapping in existing_mappings}
 
-        for component in cal.walk("VEVENT"):
-            uid = str(component.get("uid") or "").strip()
-            if not uid:
-                continue
+        for ext_id, (component, parent, start, duration) in occurrences.items():
+            def prop(name):
+                return component.get(name, parent.get(name) if parent is not None else None)
 
-            recurrence_id = component.get("recurrence-id")
-            ext_id = f"{uid}::{recurrence_id.dt.isoformat()}" if recurrence_id else uid
-            seen_uids.add(ext_id)
-
-            summary = str(component.get("summary") or "Evento acadêmico").strip()[:200]
-            description = str(component.get("description") or "").strip() or None
-            location = str(component.get("location") or "").strip()[:240] or None
-            categories_raw = component.get("categories")
+            summary = str(prop("summary") or "Evento acadêmico").strip()[:200]
+            description = str(prop("description") or "").strip() or None
+            location = str(prop("location") or "").strip()[:240] or None
+            categories_raw = prop("categories")
             categories = str(categories_raw.to_ical().decode("utf-8", errors="ignore")) if hasattr(categories_raw, "to_ical") else str(categories_raw or "")
-
-            dtstart_prop = component.get("dtstart")
-            if not dtstart_prop:
-                continue
-
-            all_day, start_at, start_date = _normalize_dt(dtstart_prop.dt)
-            dtend_prop = component.get("dtend")
-            if dtend_prop:
-                _, end_at, end_date = _normalize_dt(dtend_prop.dt)
-            else:
-                end_at = (start_at + timedelta(hours=1)) if start_at else None
-                end_date = (start_date + timedelta(days=1)) if start_date else None
-
+            all_day, start_at, start_date = _normalize_dt(start, zone)
+            _, end_at, end_date = _normalize_dt(start + duration, zone)
             if not all_day and start_at and (not end_at or end_at <= start_at):
                 end_at = start_at + timedelta(hours=1)
             if all_day and start_date and (not end_date or end_date <= start_date):
@@ -208,15 +302,7 @@ def import_ics_content(
 
             event_type = _classify_event_type(summary, categories)
 
-            mapping = (
-                db.query(ExternalEventMapping)
-                .filter(
-                    ExternalEventMapping.provider == "ics",
-                    ExternalEventMapping.calendar_source_id == source.id,
-                    ExternalEventMapping.external_event_id == ext_id,
-                )
-                .first()
-            )
+            mapping = mappings.get(ext_id)
 
             if mapping and mapping.event:
                 ev = mapping.event
@@ -266,15 +352,6 @@ def import_ics_content(
                 )
                 run.items_created += 1
 
-        # Remove logicamente eventos que desapareceram do feed ICS (sem tocar nos manuais)
-        existing_mappings = (
-            db.query(ExternalEventMapping)
-            .filter(
-                ExternalEventMapping.provider == "ics",
-                ExternalEventMapping.calendar_source_id == source.id,
-            )
-            .all()
-        )
         for m in existing_mappings:
             if m.external_event_id not in seen_uids and m.event and m.event.deleted_at is None:
                 m.event.deleted_at = utcnow()
@@ -283,6 +360,8 @@ def import_ics_content(
         source.last_fetched_at = utcnow()
         source.last_error = None
         run.status = "completed"
+        if bounded:
+            run.error_summary = "As séries longas foram expandidas até 18 meses à frente. Sincronize a fonte para estender o período."
         run.finished_at = utcnow()
         db.commit()
         return run
@@ -290,7 +369,7 @@ def import_ics_content(
     except Exception as exc:
         db.rollback()
         logger.warning("Falha ao importar calendário ICS (%s).", type(exc).__name__)
-        source.last_error = "Não foi possível importar os eventos deste calendário ICS."
+        source.last_error = str(exc) if isinstance(exc, UnsupportedCalendar) else "Não foi possível importar os eventos deste calendário ICS."
         run.status = "failed"
         run.finished_at = utcnow()
         run.error_summary = source.last_error
@@ -340,8 +419,8 @@ def sync_ics_url_source(db: Session, source: CalendarSource, trigger: str = "sch
 
         run = import_ics_content(db, source.user_id, source, content, trigger=trigger)
         if run.status == "completed":
-            source.etag = validators.get("ETag")
-            source.last_modified_header = validators.get("Last-Modified")
+            source.etag = validators.get("ETag") if not run.error_summary else None
+            source.last_modified_header = validators.get("Last-Modified") if not run.error_summary else None
             db.commit()
         return run
 

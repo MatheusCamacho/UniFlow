@@ -8,6 +8,7 @@ export interface User {
 export interface Subject {
   id: string;
   name: string;
+  institution: string | null;
   code: string | null;
   professor: string | null;
   term: string | null;
@@ -25,9 +26,12 @@ export interface Task {
   priority: "low" | "normal" | "high" | "urgent";
   due_at: string | null;
   estimated_minutes: number | null;
+  reminder_minutes: number | null;
   sync_due_to_google: boolean;
   completed_at: string | null;
   created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
   subject?: Subject | null;
 }
 
@@ -38,7 +42,7 @@ export interface CalendarEvent {
   title: string;
   description: string | null;
   location: string | null;
-  event_type: "class" | "exam" | "assignment" | "academic" | "personal" | "other";
+  event_type: "class" | "exam" | "assignment" | "academic" | "personal" | "travel" | "other";
   all_day: boolean;
   start_at: string | null;
   end_at: string | null;
@@ -49,6 +53,12 @@ export interface CalendarEvent {
   sync_to_google: boolean;
   is_read_only: boolean;
   google_sync: EventGoogleSync | null;
+  source_name: string | null;
+  task_estimated_minutes: number | null;
+  series_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
   subject?: Subject | null;
 }
 
@@ -110,12 +120,17 @@ export interface NotificationItem {
   title: string;
   body: string;
   webhook_sent: boolean;
+  related_task_id: string | null;
+  related_event_id: string | null;
   read_at: string | null;
   created_at: string;
 }
 
 export interface DashboardData {
   today_events: CalendarEvent[];
+  next_event: CalendarEvent | null;
+  today_tasks: Task[];
+  weekly_rescheduled: number;
   overdue_tasks: Task[];
   upcoming_tasks: Task[];
   weekly_completed: number;
@@ -123,4 +138,16 @@ export interface DashboardData {
   overdue_count: number;
   google_status: GoogleStatus;
   unread_notifications: number;
+}
+
+export interface ActivityEntry {
+  id: string;
+  kind: "task" | "event" | "subject";
+  item_id: string;
+  title: string;
+  action: string;
+  detail: string | null;
+  institution: string | null;
+  note: string | null;
+  created_at: string;
 }

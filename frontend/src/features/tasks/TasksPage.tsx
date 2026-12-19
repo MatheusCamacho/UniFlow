@@ -1,209 +1,290 @@
-import { FormEvent, useEffect, useState } from "react";
-import { Check, Plus, Trash2 } from "lucide-react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { apiFetch, formatDateTime } from "../../lib/api";
-import { Subject, Task } from "../../types";
+import { addCalendarDays, atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
+import { Subject, Task, User } from "../../types";
 
 const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
+const statuses: Record<Task["status"], string> = { pending: "Pendente", in_progress: "Em andamento", completed: "Concluída" };
+const empty = {
+  title: "", subject_id: "", description: "", priority: "normal" as Task["priority"], status: "pending" as Task["status"],
+  due_at: "", estimated_minutes: "", reminder_minutes: "", sync_due_to_google: false,
+};
 
-export function TasksPage() {
+export function TasksPage({ user }: { user: User }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [title, setTitle] = useState("");
-  const [subjectId, setSubjectId] = useState("");
-  const [priority, setPriority] = useState<Task["priority"]>("normal");
-  const [dueAt, setDueAt] = useState("");
-  const [syncGoogle, setSyncGoogle] = useState(true);
-  const [filterStatus, setFilterStatus] = useState("");
-  const [error, setError] = useState("");
+  const [draft, setDraft] = useStoredDraft(`uniflow:task-draft:${user.id}`, empty);
+  const [editing, setEditing] = useState<{ id: string; values: typeof empty } | null>(null);
+  const [details, setDetails] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [query, setQuery] = useState("");
+  const [institution, setInstitution] = useState("");
+  const [discipline, setDiscipline] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [period, setPeriod] = useState("");
+  const [priority, setPriority] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [undo, setUndo] = useState<{ path: string; init: RequestInit } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const form = editing?.values ?? draft;
+  const filter = params.get("status") ?? "open";
+  const focusId = params.get("task");
+  const today = wallTime(new Date(), user.timezone).slice(0, 10);
 
   async function load() {
-    const query = filterStatus ? `?status_filter=${filterStatus}` : "";
-    const [t, s] = await Promise.all([
-      apiFetch<Task[]>(`/tasks${query}`),
-      apiFetch<Subject[]>("/subjects"),
-    ]);
-    setTasks(t);
-    setSubjects(s);
+    const [items, disciplines] = await Promise.all([apiFetch<Task[]>("/tasks"), apiFetch<Subject[]>("/subjects?include_archived=true")]);
+    setTasks(items);
+    setSubjects(disciplines);
   }
 
   useEffect(() => {
-    load().catch((err: Error) => setError(err.message));
-  }, [filterStatus]);
+    load().catch((err: Error) => setError(err.message)).finally(() => setLoading(false));
+  }, []);
 
-  async function update(action: () => Promise<unknown>) {
+  function edit(task: Task) {
+    setEditing({ id: task.id, values: {
+      title: task.title, subject_id: task.subject_id ?? "", description: task.description ?? "", priority: task.priority, status: task.status,
+      due_at: task.due_at ? wallTime(instant(task.due_at), user.timezone) : "",
+      estimated_minutes: task.estimated_minutes?.toString() ?? "", reminder_minutes: task.reminder_minutes?.toString() ?? "",
+      sync_due_to_google: task.sync_due_to_google,
+    } });
+    setDetails(true);
+    formRef.current?.scrollIntoView({ block: "start" });
+    titleRef.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (loading) return;
+    const found = tasks.find((task) => task.id === focusId);
+    if (found) edit(found);
+    else if (focusId) {
+      setEditing(null);
+      setError("Tarefa indisponível. Se foi excluída, procure na lixeira do Histórico.");
+    }
+    if (params.get("new")) {
+      setEditing(null);
+      titleRef.current?.focus();
+    }
+  }, [focusId, loading, params.get("new")]);
+
+  function patch(values: Partial<typeof empty>) {
+    if (editing) setEditing({ ...editing, values: { ...form, ...values } });
+    else setDraft({ ...form, ...values });
+  }
+
+  async function mutate(action: () => Promise<unknown>, message: string, nextUndo: typeof undo = null, onSaved?: () => void) {
+    setSaving(true);
     setError("");
+    setNotice("");
     try {
       await action();
+      onSaved?.();
+      setUndo(nextUndo);
+      setNotice(message);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível atualizar as tarefas.");
+    } finally {
+      setSaving(false);
     }
   }
 
-  async function handleCreate(e: FormEvent) {
+  async function save(e: FormEvent) {
     e.preventDefault();
-    if (title.trim().length < 2) { setError("Digite um título com pelo menos dois caracteres."); return; }
-    setSaving(true);
-    await update(async () => {
-      await apiFetch("/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title: title.trim(),
-          subject_id: subjectId || null,
-          priority,
-          due_at: dueAt ? new Date(dueAt).toISOString() : null,
-          sync_due_to_google: syncGoogle,
-        }),
-      });
-      setTitle("");
-      setDueAt("");
+    const due = form.due_at ? atWallTime(form.due_at, user.timezone) : null;
+    if (due && !Number.isFinite(+due)) {
+      setError("Esse horário não existe no fuso da sua conta. Escolha outro horário.");
+      return;
+    }
+    const previous = editing ? tasks.find((task) => task.id === editing.id) : null;
+    // Preserve the exact instant when only another field was edited.
+    const unchangedDue = previous?.due_at && wallTime(instant(previous.due_at), user.timezone) === form.due_at;
+    const payload = {
+      ...form, title: form.title.trim(), subject_id: form.subject_id || null, description: form.description.trim() || null,
+      due_at: unchangedDue ? previous.due_at : due?.toISOString() ?? null,
+      estimated_minutes: form.estimated_minutes ? Number(form.estimated_minutes) : null,
+      reminder_minutes: form.reminder_minutes ? Number(form.reminder_minutes) : null,
+    };
+    await mutate(() => apiFetch(editing ? `/tasks/${editing.id}` : "/tasks", {
+      method: editing ? "PATCH" : "POST", body: JSON.stringify(payload),
+    }), editing ? "Alterações salvas." : "Tarefa adicionada.", null, () => {
+      if (!editing) setDraft(empty);
+      setEditing(null);
+      if (focusId || params.get("new")) setParams(filter === "open" ? {} : { status: filter }, { replace: true });
     });
-    setSaving(false);
   }
 
-  async function toggleDone(task: Task) {
-    const nextStatus = task.status === "completed" ? "pending" : "completed";
-    await update(() => apiFetch(`/tasks/${task.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status: nextStatus }),
-    }));
+  function changeStatus(task: Task) {
+    const complete = task.status !== "completed";
+    const path = `/tasks/${task.id}`;
+    mutate(() => apiFetch(path, { method: "PATCH", body: JSON.stringify({ status: complete ? "completed" : "pending" }) }),
+      complete ? "Tarefa concluída." : "Tarefa reaberta.",
+      { path, init: { method: "PATCH", body: JSON.stringify({ status: task.status }) } });
   }
 
-  async function handleDelete(id: string) {
-    await update(() => apiFetch(`/tasks/${id}`, { method: "DELETE" }));
+  function postpone(task: Task) {
+    if (!task.due_at) return;
+    const local = wallTime(instant(task.due_at), user.timezone);
+    const date = addCalendarDays(local.slice(0, 10) < today ? today : local.slice(0, 10), 1);
+    const due = atWallTime(date + local.slice(10), user.timezone);
+    if (!Number.isFinite(+due)) {
+      setError("O mesmo horário não está disponível amanhã no fuso da conta. Edite o prazo para escolher outro.");
+      return;
+    }
+    const path = `/tasks/${task.id}`;
+    mutate(() => apiFetch(path, { method: "PATCH", body: JSON.stringify({ due_at: due.toISOString() }) }),
+      `Prazo movido para ${formatDateTime(due.toISOString(), user.timezone)}.`,
+      { path, init: { method: "PATCH", body: JSON.stringify({ due_at: task.due_at }) } });
   }
+
+  const visible = tasks.filter((task) => {
+    const date = task.due_at ? wallTime(instant(task.due_at), user.timezone).slice(0, 10) : "";
+    const overdue = !!task.due_at && +instant(task.due_at) < Date.now() && task.status !== "completed";
+    return (filter === "all" || (filter === "open" ? task.status !== "completed" : filter === "overdue" ? overdue : filter === task.status))
+      && (!institution || task.subject?.institution === institution)
+      && (!discipline || task.subject_id === discipline)
+      && (!start || (!!date && date >= start)) && (!end || (!!date && date <= end))
+      && (!priority || task.priority === priority)
+      && (!period || (period === "today" && date === today) || (period === "week" && date >= today && date <= addCalendarDays(today, 6)) || (period === "none" && !date))
+      && matches(query, task.title, task.description, task.subject && subjectLabel(task.subject));
+  });
 
   return (
-    <div className="space-y-8">
-      <header className="pb-5 border-b border-line flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="page-heading">Tarefas</h1>
+    <div className="space-y-5">
+      <header className="page-header"><h1 className="page-heading">Tarefas</h1><Link className="button" to="/history?view=trash">Lixeira</Link></header>
+      {error && <p role="alert" className="notice notice-error">{error}</p>}
+      {notice && <div role="status" className="notice flex flex-wrap items-center gap-3">{notice}
+        {undo && <button type="button" disabled={saving} className="font-bold underline" onClick={() =>
+          mutate(() => apiFetch(undo.path, undo.init), "Alteração desfeita.")}>Desfazer</button>}
+      </div>}
+      <form ref={formRef} onSubmit={save} className="panel space-y-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="section-heading">{editing ? "Editar tarefa" : "Anotar tarefa"}</h2>
+          {editing && <button type="button" className="button" onClick={() => {
+            setEditing(null);
+            if (focusId) setParams(filter === "open" ? {} : { status: filter }, { replace: true });
+          }}>Cancelar edição</button>}
         </div>
-        <select
-          aria-label="Filtrar tarefas por estado"
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          className="px-3 py-2 bg-surface border border-line text-sm"
-        >
-          <option value="">Todos os estados</option>
-          <option value="pending">Pendentes</option>
-          <option value="in_progress">Em andamento</option>
-          <option value="completed">Concluídas</option>
-        </select>
-      </header>
-
-      {error && <p className="notice notice-error" role="alert">{error}</p>}
-      <form onSubmit={handleCreate} className="panel p-5 space-y-4">
-        <h2 className="section-heading">Nova tarefa</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_115px_1.1fr] gap-3">
-          <input
-            type="text"
-            required
-            maxLength={200}
-            aria-label="Título da tarefa"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Ex.: Entregar documentação da API REST"
-            className="field"
-          />
-          <select
-            value={subjectId}
-            onChange={(e) => setSubjectId(e.target.value)}
-            className="field"
-            aria-label="Disciplina da tarefa"
-          >
-            <option value="">Disciplina (opcional)</option>
-            {subjects.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={priority}
-            onChange={(e) => setPriority(e.target.value as Task["priority"])}
-            className="field"
-            aria-label="Prioridade da tarefa"
-          >
-            <option value="low">Baixa</option>
-            <option value="normal">Normal</option>
-            <option value="high">Alta</option>
-            <option value="urgent">Urgente</option>
-          </select>
-          <input
-            type="datetime-local"
-            value={dueAt}
-            onChange={(e) => setDueAt(e.target.value)}
-            className="field"
-            aria-label="Prazo da tarefa"
-          />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
-            <input
-              type="checkbox"
-              checked={syncGoogle}
-              onChange={(e) => setSyncGoogle(e.target.checked)}
-              className="accent-accent"
-            />
-            Enviar prazo ao Google Calendar
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="form-label min-w-[220px] flex-1">Título
+            <input ref={titleRef} className="field" required minLength={2} maxLength={200} value={form.title}
+              placeholder="Ex.: revisar os exercícios de Redes" onChange={(e) => patch({ title: e.target.value })} />
           </label>
-          <button
-            type="submit"
-            disabled={saving}
-            className="button button-primary"
-          >
-            <Plus className="w-4 h-4" />
-            {saving ? "Salvando…" : "Adicionar tarefa"}
-          </button>
+          {!details && !editing && <button className="button button-primary" disabled={saving}><Plus size={17} />Adicionar tarefa</button>}
+          <button type="button" className="button" aria-expanded={details || !!editing} hidden={!!editing}
+            onClick={() => setDetails(!details)}>{details ? "Recolher detalhes" : "Prazo e detalhes"}</button>
         </div>
+        {(details || editing) && <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="form-label">Prazo
+              <input className="field" type="datetime-local" value={form.due_at} onChange={(e) => patch({ due_at: e.target.value })} />
+            </label>
+            <label className="form-label">Disciplina
+              <select className="field" value={form.subject_id} onChange={(e) => patch({ subject_id: e.target.value })}>
+                <option value="">Sem disciplina</option>
+                {subjects.filter((subject) => !subject.is_archived || subject.id === form.subject_id).map((subject) =>
+                  <option key={subject.id} value={subject.id}>{subjectLabel(subject)}{subject.is_archived ? " (arquivada)" : ""}</option>)}
+              </select>
+            </label>
+            <label className="form-label">Prioridade
+              <select className="field" value={form.priority} onChange={(e) => patch({ priority: e.target.value as Task["priority"] })}>
+                {Object.entries(priorities).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </select>
+            </label>
+            <label className="form-label">Esforço estimado (minutos)
+              <input type="number" className="field" min={1} max={1440} value={form.estimated_minutes} onChange={(e) => patch({ estimated_minutes: e.target.value })} />
+            </label>
+            <label className="form-label">Lembrete antes do prazo
+              <select className="field" value={form.reminder_minutes} onChange={(e) => patch({ reminder_minutes: e.target.value })}>
+                <option value="">Padrão (24 h e 2 h)</option>
+                {[[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [1440, "1 dia"], [2880, "2 dias"], [10080, "1 semana"]].map(([key, label]) =>
+                  <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            {editing && <label className="form-label">Estado
+              <select className="field" value={form.status} onChange={(e) => patch({ status: e.target.value as Task["status"] })}>
+                {Object.entries(statuses).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </select>
+            </label>}
+          </div>
+          <label className="form-label">Observações
+            <textarea className="field" rows={3} value={form.description} onChange={(e) => patch({ description: e.target.value })} />
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.sync_due_to_google} onChange={(e) => patch({ sync_due_to_google: e.target.checked })} />
+              Enviar prazo ao Google Calendar
+            </label>
+            <button className="button button-primary" disabled={saving}>{editing ? "Salvar alterações" : "Adicionar tarefa"}</button>
+          </div>
+        </>}
       </form>
-
-      <div className="panel divide-y divide-line">
-        {tasks.length === 0 ? (
-          <p className="p-6 text-sm text-muted">Nenhuma tarefa encontrada.</p>
-        ) : (
-          tasks.map((task) => (
-            <div key={task.id} className="p-4 flex items-center justify-between gap-4">
-              <div className="flex min-w-0 items-start gap-3">
-                <button
-                  onClick={() => toggleDone(task)}
-                  aria-label="Alternar conclusão"
-                  aria-pressed={task.status === "completed"}
-                  className={`mt-0.5 w-5 h-5 border flex items-center justify-center shrink-0 ${
-                    task.status === "completed"
-                      ? "bg-success border-success text-surface"
-                      : "border-muted/50 hover:border-accent"
-                  }`}
-                >
-                  {task.status === "completed" && <Check className="w-3.5 h-3.5" />}
-                </button>
-                <div className="min-w-0">
-                  <p
-                    className={`break-words text-sm font-medium ${
-                      task.status === "completed" ? "line-through text-muted" : "text-ink"
-                    }`}
-                  >
-                    {task.title}
-                  </p>
-                  <p className="text-xs text-muted mt-0.5">
-                    {task.subject?.name || "Geral"} · {priorities[task.priority]} · {formatDateTime(task.due_at)}
-                    {task.sync_due_to_google && task.due_at ? " · Google Calendar" : ""}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => handleDelete(task.id)}
-                className="icon-button hover:text-danger"
-                title="Excluir tarefa"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          ))
-        )}
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        <input className="field" type="search" aria-label="Buscar tarefas" placeholder="Buscar tarefas" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <select className="field" aria-label="Estado das tarefas" value={filter} onChange={(e) => {
+          const next = new URLSearchParams(params);
+          next.set("status", e.target.value);
+          setParams(next, { replace: true });
+        }}>
+          <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Concluídas</option><option value="all">Todos os estados</option>
+        </select>
+        <select className="field" aria-label="Instituição das tarefas" value={institution} onChange={(e) => setInstitution(e.target.value)}>
+          <option value="">Todas as instituições</option>
+          {[...new Set(subjects.flatMap((subject) => subject.institution ? [subject.institution] : []))].map((name) => <option key={name}>{name}</option>)}
+        </select>
+        <select className="field" aria-label="Prioridade das tarefas" value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <option value="">Todas as prioridades</option>
+          {Object.entries(priorities).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select className="field" aria-label="Período das tarefas" value={period} onChange={(e) => setPeriod(e.target.value)}>
+          <option value="">Qualquer prazo</option><option value="today">Hoje</option><option value="week">Próximos 7 dias</option><option value="none">Sem prazo</option>
+        </select>
       </div>
+
+      <details>
+        <summary className="cursor-pointer text-sm font-semibold text-accent">Filtrar por disciplina ou intervalo</summary>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          <label className="form-label">Disciplina<select className="field" value={discipline} onChange={(e) => setDiscipline(e.target.value)}>
+            <option value="">Todas</option>
+            {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subjectLabel(subject)}</option>)}
+          </select></label>
+          <label className="form-label">A partir de<input className="field" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+          <label className="form-label">Até<input className="field" type="date" min={start || undefined} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+        </div>
+      </details>
+      <section className="panel divide-y divide-line" aria-label="Lista de tarefas">
+        {loading ? <p className="p-5 text-sm text-muted">Carregando tarefas…</p> : !visible.length ? <p className="p-5 text-sm text-muted">Nenhuma tarefa com esses filtros.</p> :
+          visible.map((task) => <article key={task.id} className="p-4">
+            <div className="flex items-start gap-3">
+              <button type="button" disabled={saving} className="icon-button shrink-0" aria-label={task.status === "completed" ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
+                aria-pressed={task.status === "completed"} onClick={() => changeStatus(task)}><Check size={17} className={task.status === "completed" ? "text-success" : "text-muted"} /></button>
+              <div className="min-w-0 flex-1">
+                <button type="button" onClick={() => edit(task)} className="break-words text-left text-sm font-bold hover:text-accent">{task.title}</button>
+                <p className="mt-1 text-xs text-muted" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 7 } : undefined}>
+                  {[task.subject ? subjectLabel(task.subject) : "Sem disciplina", statuses[task.status], priorities[task.priority],
+                    formatDateTime(task.due_at, user.timezone), task.estimated_minutes && effortLabel(task.estimated_minutes),
+                    task.due_at && task.sync_due_to_google && "Google Calendar"].filter(Boolean).join(" · ")}
+                </p>
+                {task.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{task.description}</p>}
+                {task.due_at && task.status !== "completed" && <button type="button" disabled={saving}
+                  className="mt-1 min-h-9 text-xs font-semibold text-accent hover:underline" onClick={() => postpone(task)}>Adiar 1 dia</button>}
+              </div>
+              <button type="button" className="icon-button" aria-label={`Editar ${task.title}`} onClick={() => edit(task)}><Pencil size={16} /></button>
+              <button type="button" className="icon-button hover:text-danger" disabled={saving} aria-label={`Mover ${task.title} para a lixeira`} onClick={() =>
+                mutate(() => apiFetch(`/tasks/${task.id}`, { method: "DELETE" }), "Tarefa movida para a lixeira.",
+                  { path: `/tasks/${task.id}/restore`, init: { method: "POST" } }, () => {
+                    if (editing?.id === task.id) setEditing(null);
+                  })}><Trash2 size={16} /></button>
+            </div>
+          </article>)}
+      </section>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 from datetime import timedelta, timezone
 import logging
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -43,7 +44,12 @@ def evaluate_deadlines_and_notify(
 
     try:
         now = utcnow()
-        today_key = now.strftime("%Y-%m-%d")
+        user = db.get(User, user_id)
+        try:
+            zone = ZoneInfo(user.timezone) if user else timezone.utc
+        except (ValueError, ZoneInfoNotFoundError):
+            zone = timezone.utc
+        today_key = now.astimezone(zone).date().isoformat()
         settings = get_settings()
         webhook_owner = bool(settings.alert_webhook_url.strip()) and db.query(User.id).filter_by(
             id=user_id, email=settings.admin_email.strip().lower(),
@@ -68,6 +74,7 @@ def evaluate_deadlines_and_notify(
                 due = due.replace(tzinfo=timezone.utc)
 
             delta = due - now
+            local_due = due.astimezone(zone).strftime("%d/%m/%Y às %H:%M")
             notif_type: str | None = None
             dedup_key: str | None = None
             title = ""
@@ -77,17 +84,23 @@ def evaluate_deadlines_and_notify(
                 notif_type = "task_overdue"
                 dedup_key = f"{user_id}:overdue:{task.id}:{today_key}"
                 title = f"Tarefa atrasada: {task.title}"
-                body = f"O prazo venceu em {due.strftime('%d/%m/%Y %H:%M')} UTC. Prioridade: {task.priority}."
+                body = f"O prazo venceu em {local_due}."
+            elif task.reminder_minutes is not None:
+                if delta <= timedelta(minutes=task.reminder_minutes):
+                    notif_type = "task_reminder"
+                    dedup_key = f"{user_id}:reminder:{task.id}:{due.isoformat()}:{task.reminder_minutes}"
+                    title = f"Lembrete de entrega: {task.title}"
+                    body = f"Prazo em {local_due}."
             elif delta <= timedelta(hours=2):
                 notif_type = "task_due_2h"
                 dedup_key = f"{user_id}:due2h:{task.id}:{due.isoformat()}"
                 title = f"Entrega em menos de 2h: {task.title}"
-                body = f"Prazo final em {due.strftime('%d/%m/%Y %H:%M')} UTC."
+                body = f"Prazo final em {local_due}."
             elif delta <= timedelta(hours=24):
                 notif_type = "task_due_24h"
                 dedup_key = f"{user_id}:due24h:{task.id}:{due.isoformat()}"
                 title = f"Prazo nas próximas 24h: {task.title}"
-                body = f"Lembrete preventivo para entrega em {due.strftime('%d/%m/%Y %H:%M')} UTC."
+                body = f"Lembrete preventivo para entrega em {local_due}."
 
             if not notif_type or not dedup_key:
                 run.items_unchanged += 1
@@ -107,7 +120,7 @@ def evaluate_deadlines_and_notify(
                 Notification(
                     user_id=user_id,
                     notification_type=notif_type,
-                    title=title,
+                    title=title[:200],
                     body=body,
                     deduplication_key=dedup_key,
                     related_task_id=task.id,
@@ -122,6 +135,7 @@ def evaluate_deadlines_and_notify(
         return run
 
     except Exception as exc:
+        db.rollback()
         logger.exception("Erro ao avaliar prazos.")
         run.status = "failed"
         run.finished_at = utcnow()

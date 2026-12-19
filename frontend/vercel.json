@@ -3,6 +3,7 @@
   "rewrites": [
     { "source": "/tasks", "destination": "/index.html" },
     { "source": "/calendar", "destination": "/index.html" },
+    { "source": "/history", "destination": "/index.html" },
     { "source": "/subjects", "destination": "/index.html" },
     { "source": "/notifications", "destination": "/index.html" },
     { "source": "/integrations", "destination": "/index.html" },
