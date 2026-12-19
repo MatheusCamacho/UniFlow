@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, CalendarDays, CheckCircle2, CircleAlert, ListTodo, RefreshCw } from "lucide-react";
+import { AndroidDownload } from "../../components/AndroidDownload";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { DashboardData, SyncRun, Task, User } from "../../types";
 
@@ -59,9 +60,12 @@ export function DashboardPage({ user }: { user: User }) {
             {data.weekly_pending === 1 ? "1 tarefa pendente" : `${data.weekly_pending} tarefas pendentes`}
           </p>}
         </div>
-        <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing}>
-          <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando…" : "Atualizar"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <AndroidDownload className="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm font-semibold text-white hover:bg-white/10" />
+          <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing}>
+            <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando…" : "Atualizar"}
+          </button>
+        </div>
       </header>
 
       {notice && <p role="status" className={`notice ${notice.error ? "notice-error" : ""}`}>{notice.message}</p>}

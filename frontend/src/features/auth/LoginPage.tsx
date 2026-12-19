@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Layers2 } from "lucide-react";
+import { AndroidDownload } from "../../components/AndroidDownload";
 import { API_URL, apiFetch, setCsrfToken } from "../../lib/api";
 import { User } from "../../types";
 
@@ -94,6 +95,9 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
           onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>
           {registering ? "Já tenho conta" : "Criar uma conta"}
         </button>
+        <div className="mt-5 border-t border-line pt-4">
+          <AndroidDownload className="button w-full" />
+        </div>
         <a href="/privacidade" className="mt-4 block text-xs text-muted hover:underline">Privacidade</a>
       </div>
     </div>

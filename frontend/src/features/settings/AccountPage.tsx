@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
+import { AndroidDownload } from "../../components/AndroidDownload";
 import { apiFetch } from "../../lib/api";
 import { User } from "../../types";
 
@@ -69,7 +70,10 @@ export function AccountPage({ user, onSaved, onDeleted }: {
         {notice && <p role={notice.error ? "alert" : "status"} className={`notice ${notice.error ? "notice-error" : ""}`}>{notice.message}</p>}
         <button type="submit" disabled={saving} className="button button-primary">{saving ? "Salvando…" : "Salvar configurações"}</button>
       </form>
-      <Link to="/integrations" className="button">Gerenciar Google Calendar e outras integrações</Link>
+      <div className="flex flex-wrap gap-2">
+        <Link to="/integrations" className="button">Gerenciar Google Calendar e outras integrações</Link>
+        <AndroidDownload />
+      </div>
       <details className="panel p-5">
         <summary className="cursor-pointer font-semibold text-danger">Excluir conta</summary>
         <form className="mt-3 space-y-3" onSubmit={removeAccount}>
