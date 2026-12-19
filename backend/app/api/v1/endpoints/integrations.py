@@ -257,13 +257,13 @@ def add_ics_url_source(
 
 @router.post("/ics/upload", response_model=SyncRunOut, status_code=status.HTTP_201_CREATED)
 async def upload_ics_file(
-    name: str = Form("Calendário Acadêmico (.ics)"),
+    name: str = Form("Calendário Acadêmico (.ics)", min_length=2, max_length=160),
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    raw = await file.read()
     settings = get_settings()
+    raw = await file.read(settings.ics_max_bytes + 1)
     if len(raw) > settings.ics_max_bytes:
         raise HTTPException(status_code=400, detail="Arquivo .ics excede 5 MB.")
 

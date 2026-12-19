@@ -1,5 +1,8 @@
 from datetime import date, datetime, timedelta, timezone
+from email.message import Message
+from io import BytesIO
 import json
+import socket
 from urllib.parse import parse_qs, urlsplit
 from fastapi import HTTPException, Request
 from httpx import Response
@@ -16,6 +19,7 @@ from app.core.config import Settings
 from app.core.security import decrypt_secret, encrypt_secret, hash_password, hash_token, verify_password
 from app.db.base import Base, utcnow
 from app.integrations.google_calendar import compute_event_hash, sync_google_calendar
+from app.integrations import ical_sync
 from app.integrations.ical_sync import import_ics_content, validate_public_ics_url
 from app.integrations.notifier import evaluate_deadlines_and_notify
 from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, Notification, Subject, Task, User, UserSession
@@ -155,6 +159,54 @@ def test_ssrf_blocks_private_and_loopback():
         validate_public_ics_url("http://127.0.0.1/secret.ics")
     with pytest.raises(ValueError):
         validate_public_ics_url("ftp://example.com/cal.ics")
+
+
+def test_ics_fetch_uses_validated_address_and_preserves_hostname(monkeypatch):
+    checked = []
+
+    def resolve(host, port, *, type):
+        assert (host, port, type) == ("calendar.example.com", 443, socket.SOCK_STREAM)
+        checked.append("resolved")
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
+
+    class Response(BytesIO):
+        status = 200
+        headers = Message()
+        headers["ETag"] = '"calendar-v1"'
+
+    class Connection:
+        def __init__(self, hostname, address, port, timeout):
+            assert (hostname, address, port) == ("calendar.example.com", "93.184.216.34", 443)
+
+        def request(self, method, path, *, headers):
+            assert (method, path) == ("GET", "/academic.ics?term=1")
+            assert headers["Host"] == "calendar.example.com"
+            assert headers["Accept-Encoding"] == "identity"
+
+        def getresponse(self):
+            return Response(b"calendar data")
+
+        def close(self):
+            checked.append("closed")
+
+    monkeypatch.setattr(ical_sync.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(ical_sync, "_PinnedHTTPSConnection", Connection)
+    url = "https://calendar.example.com/academic.ics?term=1"
+    assert ical_sync._fetch_public_ics(url, {}, 64, 5) == (200, {"ETag": '"calendar-v1"'}, b"calendar data")
+    assert checked == ["resolved", "closed"]
+    with pytest.raises(ValueError, match="limite de tamanho"):
+        ical_sync._fetch_public_ics(url, {}, 4, 5)
+    assert checked[-1] == "closed"
+
+
+def test_ics_rejects_nonpublic_dns_results_before_connecting(monkeypatch):
+    monkeypatch.setattr(ical_sync.socket, "getaddrinfo", lambda *_args, **_kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("192.168.1.10", 443)),
+    ])
+    monkeypatch.setattr(ical_sync, "_PinnedHTTPSConnection", lambda *_: pytest.fail("Destino não aprovado."))
+    with pytest.raises(ValueError, match="endereço público"):
+        ical_sync._fetch_public_ics("https://calendar.example.com/academic.ics", {}, 64, 5)
 
 
 def test_ics_import_idempotent_without_duplicates(db_session, demo_user):
