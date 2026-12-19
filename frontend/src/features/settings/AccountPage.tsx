@@ -2,10 +2,11 @@ import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { AndroidDownload } from "../../components/AndroidDownload";
 import { apiFetch } from "../../lib/api";
+import type { AndroidRelease } from "../../lib/androidRelease";
 import { User } from "../../types";
 
-export function AccountPage({ user, onSaved, onDeleted }: {
-  user: User; onSaved: (user: User) => void; onDeleted: () => void;
+export function AccountPage({ user, onSaved, onDeleted, androidDownload }: {
+  user: User; onSaved: (user: User) => void; onDeleted: () => void; androidDownload: AndroidRelease | null;
 }) {
   const [displayName, setDisplayName] = useState(user.display_name);
   const [timezone, setTimezone] = useState(user.timezone);
@@ -86,7 +87,7 @@ export function AccountPage({ user, onSaved, onDeleted }: {
       </details>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
-        <AndroidDownload />
+        <AndroidDownload release={androidDownload} />
       </div>
     </section>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { AndroidUpdateNotice } from "./components/AndroidDownload";
 import { LoginPage } from "./features/auth/LoginPage";
 import { CalendarPage } from "./features/calendar/CalendarPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
@@ -11,11 +12,13 @@ import { PrivacyPage } from "./features/settings/PrivacyPage";
 import { SubjectsPage } from "./features/subjects/SubjectsPage";
 import { TasksPage } from "./features/tasks/TasksPage";
 import { apiFetch, setCsrfToken } from "./lib/api";
+import { useAndroidRelease } from "./lib/androidRelease";
 import { User } from "./types";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const { androidDownload, androidUpdate } = useAndroidRelease();
 
   useEffect(() => {
     apiFetch<{ user: User; csrf_token: string }>("/auth/me")
@@ -44,12 +47,13 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginPage onSuccess={setUser} />;
+    return <LoginPage onSuccess={setUser} androidDownload={androidDownload} androidUpdate={androidUpdate} />;
   }
 
   return (
     <BrowserRouter>
       <Layout user={user} onLogout={handleLogout}>
+        <AndroidUpdateNotice release={androidUpdate} />
         <Routes>
           <Route path="/" element={<DashboardPage user={user} />} />
           <Route path="/tasks" element={<TasksPage />} />
@@ -57,7 +61,7 @@ export default function App() {
           <Route path="/subjects" element={<SubjectsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
-          <Route path="/account" element={<AccountPage user={user} onSaved={setUser} onDeleted={() => {
+          <Route path="/account" element={<AccountPage user={user} androidDownload={androidDownload} onSaved={setUser} onDeleted={() => {
             setCsrfToken("");
             window.history.replaceState(null, "", "/");
             setUser(null);

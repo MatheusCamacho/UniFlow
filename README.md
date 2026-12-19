@@ -135,6 +135,8 @@ Para habilitar o Google na instalação pública, cadastre no cliente Web o ende
 
 Com o endereço de produção definido, use o manifesto público em `/manifest.webmanifest` como entrada do Bubblewrap. Guarde a chave de assinatura fora do repositório e sirva em `/.well-known/assetlinks.json` o vínculo do pacote e do certificado usado no APK. [Guia de empacotamento Android](https://developer.chrome.com/docs/android/trusted-web-activity/quick-start)
 
+Para publicar uma atualização do APK, mantenha o ID do pacote e a chave de assinatura, aumente o `versionCode` e escolha um `versionName` maior. Coloque o arquivo em `frontend/public/downloads/UniFlow-<versionName>.apk` e atualize o campo `version` em `frontend/public/downloads/android-release.json` no mesmo deploy. O aviso usa a versão que o Chrome informa sobre o APK instalado. [Atualizações de apps no Android](https://developer.android.com/google/play/app-updates)
+
 ## 5. Demonstração (Resultados)
 
 > *Adicione aqui capturas de tela reais ou um GIF curto antes da entrega final.*

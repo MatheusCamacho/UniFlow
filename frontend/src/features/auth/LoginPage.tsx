@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Layers2 } from "lucide-react";
-import { AndroidDownload } from "../../components/AndroidDownload";
+import { AndroidDownload, AndroidUpdateNotice } from "../../components/AndroidDownload";
 import { API_URL, apiFetch, setCsrfToken } from "../../lib/api";
+import type { AndroidRelease } from "../../lib/androidRelease";
 import { User } from "../../types";
 
 const googleErrors = new Map([
@@ -11,7 +12,9 @@ const googleErrors = new Map([
   ["error", "O Google não confirmou o acesso. Tente novamente ou entre com seu e-mail."],
 ]);
 
-export function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
+export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
+  onSuccess: (user: User) => void; androidDownload: AndroidRelease | null; androidUpdate: AndroidRelease | null;
+}) {
   const [registering, setRegistering] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
   const [name, setName] = useState("");
@@ -62,6 +65,7 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
         <h1 className="page-heading">{registering ? "Criar conta no UniFlow" : "Entrar no UniFlow"}</h1>
         <p className="mb-6 mt-2 text-sm text-muted">Organize suas disciplinas, tarefas e agenda. Conecte o Google Calendar quando quiser sincronizar seus eventos.</p>
 
+        <AndroidUpdateNotice release={androidUpdate} />
         {error && <div className="notice notice-error mb-4" role="alert">{error}</div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -97,7 +101,7 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
         </button>
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
           <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
-          <AndroidDownload />
+          <AndroidDownload release={androidDownload} />
         </div>
       </div>
     </div>
