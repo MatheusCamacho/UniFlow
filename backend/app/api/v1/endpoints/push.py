@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.security import encrypt_secret
 from app.db.base import new_uuid, utcnow
 from app.db.session import get_db
-from app.integrations.web_push import ENDPOINT_PATTERN, deliver_pending_pushes, push_configured, queue_push
+from app.integrations.web_push import ENDPOINT_PATTERN, deliver_pending_pushes, queue_push, web_push_configured
 from app.models.entities import Notification, PushDevice, User, UserSession
 
 router = APIRouter(prefix="/notifications/push", tags=["Notificações"])
@@ -43,7 +43,7 @@ class Subscription(Endpoint):
 
 @router.get("/config")
 def config(session: UserSession = Depends(get_current_session)):
-    return {"public_key": get_settings().push_vapid_public_key if push_configured() and session.user.is_active else None}
+    return {"public_key": get_settings().push_vapid_public_key if web_push_configured() and session.user.is_active else None}
 
 
 @router.post("/status")
@@ -56,7 +56,7 @@ def subscription_status(payload: Endpoint, session: UserSession = Depends(get_cu
 def register(payload: Subscription, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
     if not session.user.is_active:
         raise HTTPException(403, "Usuário inativo.")
-    if not push_configured():
+    if not web_push_configured():
         raise HTTPException(503, "Os lembretes no Android ainda estão indisponíveis.")
     if not re.fullmatch(ENDPOINT_PATTERN, payload.endpoint):
         raise HTTPException(422, "Este navegador não fornece uma inscrição Android compatível.")
@@ -86,13 +86,18 @@ def unregister(payload: Endpoint, session: UserSession = Depends(get_current_ses
 def test_push(payload: Endpoint, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
     if not session.user.is_active:
         raise HTTPException(403, "Usuário inativo.")
-    if not push_configured():
+    if not web_push_configured():
         raise HTTPException(503, "O envio de notificações está indisponível.")
     endpoint_hash = sha256(payload.endpoint.encode()).hexdigest()
-    db.query(User.id).filter_by(id=session.user_id).with_for_update().one()
     device = db.query(PushDevice).filter_by(session_id=session.id, endpoint_hash=endpoint_hash).first()
     if not device:
         raise HTTPException(409, "Ative os lembretes neste aparelho antes de enviar um teste.")
+    return send_test_to_device(db, session, device)
+
+
+def send_test_to_device(db: Session, session: UserSession, device: PushDevice):
+    endpoint_hash = device.endpoint_hash
+    db.query(User.id).filter_by(id=session.user_id).with_for_update().one()
     now = utcnow()
     recent = db.query(Notification.id).filter(
         Notification.user_id == session.user_id, Notification.notification_type == "android_test",

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.security import decrypt_secret
 from app.db.base import ensure_utc, utcnow
+from app.integrations.android_push import native_push_configured, send_native_push
 from app.models.entities import CalendarEvent, Notification, PushDelivery, PushDevice, Task, UserSession
 
 logger = logging.getLogger("uniflow.push")
@@ -16,9 +17,13 @@ logger = logging.getLogger("uniflow.push")
 ENDPOINT_PATTERN = r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9_:.~-]{1,1900}"
 
 
-def push_configured() -> bool:
+def web_push_configured() -> bool:
     settings = get_settings()
     return bool(settings.push_vapid_public_key and settings.push_vapid_private_key and settings.push_vapid_subject)
+
+
+def push_configured() -> bool:
+    return web_push_configured() or native_push_configured()
 
 
 def devices_for_user(db: Session, user_id: str):
@@ -105,7 +110,10 @@ def deliver_pending_pushes(db: Session, user_id: str, notification_id: str | Non
                 db.delete(delivery)
             continue
         try:
-            code = _send(subscription, notice, ttl)
+            if device.transport == "android":
+                code = send_native_push(subscription["token"], notice, ttl)
+            else:
+                code = _send(subscription, notice, ttl)
         except (ValueError, KeyError):
             logger.warning("Não foi possível preparar um lembrete para envio.")
             code = 503

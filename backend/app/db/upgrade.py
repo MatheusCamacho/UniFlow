@@ -9,6 +9,7 @@ from app.models.entities import CalendarEvent, Task
 def upgrade_schema(engine) -> None:
     additions = {
         "subjects": {"institution": "VARCHAR(120)"},
+        "push_devices": {"transport": "VARCHAR(12) NOT NULL DEFAULT 'web'", "fcm_token_hash": "VARCHAR(64)"},
         "tasks": {"reminder_minutes": "INTEGER"},
         "activity_entries": {"institution": "VARCHAR(120)", "note": "TEXT"},
         "calendar_events": {"series_id": "VARCHAR(36)", "series_index": "INTEGER"},
@@ -30,6 +31,7 @@ def upgrade_schema(engine) -> None:
                     backfill |= table == "tasks" and name == "reminder_minutes"
         Base.metadata.create_all(bind=connection)
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_calendar_events_series_id ON calendar_events (series_id)")
+        connection.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_push_devices_fcm_token_hash ON push_devices (fcm_token_hash)")
         if backfill:
             with Session(bind=connection) as db:
                 for task in db.query(Task).filter(or_(

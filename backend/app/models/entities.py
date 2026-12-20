@@ -249,6 +249,8 @@ class PushDevice(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     session_id: Mapped[str] = mapped_column(ForeignKey("user_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
     endpoint_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    transport: Mapped[str] = mapped_column(String(12), default="web", nullable=False)
+    fcm_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     subscription_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
 
 
@@ -259,3 +261,12 @@ class PushDelivery(Base):
     device_id: Mapped[str] = mapped_column(ForeignKey("push_devices.id", ondelete="CASCADE"), primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class AndroidPushPairing(Base):
+    __tablename__ = "android_push_pairings"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("user_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    browser_endpoint_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { androidLaunch } from "../lib/androidLaunch";
+import { AndroidNativePushControls, type NativePushStatus } from "./AndroidNativePushControls";
 
 function applicationKey(value: string) {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
@@ -10,6 +11,7 @@ function applicationKey(value: string) {
 export function AndroidPushControls({ userId, onTestSent }: { userId: string; onTestSent: () => void }) {
   const { android, fromApk, nativeLaunch, intent } = androidLaunch();
   const supported = (android || fromApk) && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [nativePush, setNativePush] = useState<NativePushStatus | null>(null);
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -17,10 +19,14 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
   const [setupError, setSetupError] = useState("");
 
   useEffect(() => {
-    if (!supported) return;
+    if (!android && !fromApk) return;
     const request = new AbortController();
 
     async function load() {
+      const status = await apiFetch<NativePushStatus>("/notifications/push/native/status", { signal: request.signal });
+      if (request.signal.aborted) return;
+      setNativePush(status);
+      if (status.available || !supported) return;
       const config = await apiFetch<{ public_key: string | null }>("/notifications/push/config", { signal: request.signal });
       if (request.signal.aborted) return;
       if (!config.public_key) {
@@ -31,17 +37,17 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
       const registration = await navigator.serviceWorker.getRegistration();
       const subscription = await registration?.pushManager.getSubscription();
       if (!subscription || request.signal.aborted) return;
-      const status = await apiFetch<{ enabled: boolean }>("/notifications/push/status", {
+      const webStatus = await apiFetch<{ enabled: boolean }>("/notifications/push/status", {
         method: "POST", signal: request.signal, body: JSON.stringify({ endpoint: subscription.endpoint }),
       });
-      if (!request.signal.aborted) setEnabled(status.enabled);
+      if (!request.signal.aborted) setEnabled(webStatus.enabled);
     }
 
     void load().catch(() => {
       if (!request.signal.aborted) setSetupError("Não foi possível carregar os lembretes. Reabra o UniFlow para tentar novamente.");
     });
     return () => request.abort();
-  }, [supported, userId]);
+  }, [android, fromApk, supported, userId]);
 
   async function configure(action: "enable" | "disable" | "reconnect") {
     if (!supported || !publicKey || busy) return;
@@ -116,6 +122,7 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
   }
 
   if (!android && !fromApk) return null;
+  if (nativePush?.available) return <AndroidNativePushControls key={userId} initialEnabled={nativePush.enabled} onTestSent={onTestSent} />;
   return <section className="panel space-y-3 p-4">
     <h2 className="section-heading">Lembretes no Android</h2>
     {!supported ? <p className="text-sm text-muted">Este navegador não oferece suporte ao envio de notificações do UniFlow.</p>

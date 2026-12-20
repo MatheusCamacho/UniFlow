@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.api.v1.endpoints import (
+    android_push,
     auth,
     dashboard,
     events,
@@ -78,6 +79,7 @@ app.include_router(history.router, prefix=API_PREFIX)
 app.include_router(integrations.router, prefix=API_PREFIX)
 app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(push.router, prefix=API_PREFIX)
+app.include_router(android_push.router, prefix=API_PREFIX)
 
 
 @app.get(f"{API_PREFIX}/health/live", tags=["Diagnóstico"])

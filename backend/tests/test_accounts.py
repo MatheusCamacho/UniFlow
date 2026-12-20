@@ -317,3 +317,72 @@ async def test_android_push_opt_in_event_reminder_and_logout(account_clients, mo
     assert (await first.post("/api/v1/auth/logout", headers=csrf)).status_code == 204
     with Session(engine) as db:
         assert web_push.devices_for_user(db, owner["user"]["id"]).count() == 0
+
+
+@pytest.mark.anyio
+async def test_native_push_pairs_once_replaces_browser_and_rotates_token(account_clients, monkeypatch):
+    from app.api.v1.endpoints import android_push
+    from app.core.config import get_settings
+    from app.core.security import encrypt_secret
+    from app.integrations import web_push
+    from app.models.entities import PushDevice, UserSession
+
+    first, second, engine = account_clients
+    owner = (await create_account(first, "native-owner@example.com")).json()
+    another = (await create_account(second, "native-other@example.com")).json()
+    csrf = {"X-CSRF-Token": owner["csrf_token"]}
+    other_csrf = {"X-CSRF-Token": another["csrf_token"]}
+    native = "/api/v1/notifications/push/native"
+    endpoint = "https://fcm.googleapis.com/fcm/send/legacy-device"
+    with Session(engine) as db:
+        for account in [owner, another]:
+            session = db.query(UserSession).filter_by(user_id=account["user"]["id"]).one()
+            url = endpoint if account is owner else endpoint + "-other"
+            db.add(PushDevice(session_id=session.id, endpoint_hash=android_push.digest(url), subscription_encrypted=encrypt_secret("{}")))
+        db.commit()
+
+    assert (await first.get(native + "/status")).json() == {"available": False, "enabled": False}
+    monkeypatch.setattr(android_push, "native_push_configured", lambda: True)
+    monkeypatch.setattr(web_push, "native_push_configured", lambda: True)
+    sent = []
+    monkeypatch.setattr(web_push, "send_native_push", lambda token, notice, ttl: sent.append((token, notice.user_id, ttl)) or 200)
+    monkeypatch.setattr(web_push, "_send", lambda *_: pytest.fail("O teste do APK foi enviado ao navegador"))
+
+    body = {"browser_subscription": {"endpoint": endpoint}}
+    monkeypatch.setattr(get_settings(), "push_fcm_pilot_email", "native-owner@example.com")
+    assert (await second.get(native + "/status")).json() == {"available": False, "enabled": False}
+    assert (await second.post(native + "/pair", json=body, headers=other_csrf)).status_code == 503
+    assert (await first.get(native + "/status")).json() == {"available": True, "enabled": False}
+    monkeypatch.setattr(get_settings(), "push_fcm_pilot_email", "")
+    assert (await first.post(native + "/pair", json=body)).status_code == 403
+    pairing = await first.post(native + "/pair", json=body, headers=csrf)
+    token = "fcm-test:registered-native-token"
+    registration = {"pairing_code": pairing.json()["pairing_code"], "fcm_token": token}
+    reply = await second.post(native + "/register", json=registration)
+    assert reply.status_code == 200
+    credential = reply.json()["credential"]
+    assert (await second.post(native + "/register", json=registration)).status_code == 401
+    assert (await first.get(native + "/status")).json() == {"available": True, "enabled": True}
+    assert (await second.get(native + "/status")).json() == {"available": True, "enabled": False}
+    assert (await second.post(native + "/test", headers=other_csrf)).status_code == 409
+    with Session(engine) as db:
+        assert db.query(PushDevice).filter_by(transport="web").one().endpoint_hash == android_push.digest(endpoint + "-other")
+
+    new_token = token + "-rotated"
+    rotation = {"credential": credential, "fcm_token": new_token}
+    assert (await second.put(native + "/token", json=rotation)).status_code == 204
+    assert (await first.post(native + "/test", headers=csrf)).json() == {"accepted": True}
+    assert len(sent) == 1
+    assert sent[0][:2] == (new_token, owner["user"]["id"])
+    assert 0 < sent[0][2] <= 300
+
+    second_pair = await second.post(native + "/pair", json=body, headers=other_csrf)
+    rebound = await first.post(native + "/register", json={
+        "pairing_code": second_pair.json()["pairing_code"], "fcm_token": new_token,
+    })
+    assert rebound.status_code == 200
+    assert not (await first.get(native + "/status")).json()["enabled"]
+    assert (await second.get(native + "/status")).json()["enabled"]
+    assert (await first.put(native + "/token", json=rotation)).status_code == 401
+    assert (await second.delete(native, headers=other_csrf)).status_code == 204
+    assert not (await second.get(native + "/status")).json()["enabled"]

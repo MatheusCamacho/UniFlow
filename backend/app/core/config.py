@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     push_vapid_public_key: str = ""
     push_vapid_private_key: str = Field(default="", repr=False)
     push_vapid_subject: str = ""
+    push_fcm_credentials_json: str = Field(default="", repr=False)
+    push_fcm_pilot_email: str = Field(default="", repr=False)
 
     # Conta inicial
     admin_email: str = "estudante@uniflow.local"

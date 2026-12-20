@@ -1,7 +1,12 @@
 # Lembretes no APK
 
-O próximo APK usa `pwabuilder-config.json` com a delegação de notificações ativa. Antes de empacotar, publique o novo ícone do app em `/icon-512.png` e `/icon-192.png`, a versão adaptável em `/icon-maskable-512.png` e a silhueta branca transparente em `/notification-badge.png`. Assine com a mesma chave do APK anterior e confira pacote, certificado e versão antes de atualizar a página de download.
+## Preparar o APK com notificações nativas
 
-O backend ativa o Web Push quando `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY` e `PUSH_VAPID_SUBJECT` estiverem configurados. Use um contato válido no formato `mailto:` em `PUSH_VAPID_SUBJECT`. A chave privada deve ficar no ambiente do backend. Preserve o par de chaves entre releases para manter as inscrições existentes.
+1. Cadastre `com.matheuscamacho.uniflow` como app Android no projeto Firebase do UniFlow e baixe `google-services.json`. No backend, configure `PUSH_FCM_CREDENTIALS_JSON` como variável sensível com a credencial de uma conta de serviço autorizada a enviar pelo Firebase Cloud Messaging HTTP v1 nesse projeto.
+2. Gere um projeto Android pelo PWABuilder a partir de `pwabuilder-config.json`. Para essa geração, habilite `includeSourceCode`, desabilite `enableNotifications` para usar o serviço de notificações do APK e incremente `appVersion` e `appVersionCode`.
+3. Aplique o código nativo na pasta do projeto gerado com `python android/prepare-native-push.py /caminho/projeto-android /caminho/google-services.json`. Compile a variante release com `./gradlew :app:assembleRelease` a partir do projeto Android. Assine com a chave do APK anterior. Compare pacote, versão e certificado antes de disponibilizar o arquivo.
+4. Na versão candidata, abra **Avisos**, use **Ativar neste aparelho** e confirme no aplicativo. Use **Enviar teste agora** e confira o remetente **UniFlow** na central de notificações do Android. Faça também o teste com o app fechado e a tela bloqueada antes de atualizar o download público.
 
-O controle fica em **Avisos** no app Android. As tarefas seguem o prazo e a antecedência definidos, e os eventos com horário entram na janela de 30 minutos antes do início. O envio acompanha a frequência da automação existente. Faça o teste final com o novo APK instalado, o aparelho bloqueado e o app fechado.
+O envio para o navegador usa `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY` e `PUSH_VAPID_SUBJECT`. Preserve esse par de chaves entre releases. Ao vincular o APK, o backend desativa a inscrição anterior do navegador informada por aquela sessão.
+
+As tarefas seguem o prazo e a antecedência definidos. Os eventos com horário entram na janela de 30 minutos antes do início. O envio acompanha a frequência da automação existente.
