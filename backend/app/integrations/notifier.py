@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import ensure_utc, utcnow
 from app.integrations.http_client import request_with_retry
-from app.integrations.web_push import devices_for_user, push_configured, queue_push
+from app.integrations.web_push import REMINDER_GRACE, devices_for_user, event_reminder_keys, push_configured, queue_push
 from app.models.entities import CalendarEvent, Notification, SyncRun, Task, User
 
 logger = logging.getLogger("uniflow.notifier")
@@ -44,8 +44,8 @@ def evaluate_deadlines_and_notify(
     db.refresh(run)
 
     try:
+        user = db.query(User).filter_by(id=user_id).with_for_update().first()
         now = utcnow()
-        user = db.get(User, user_id)
         try:
             zone = ZoneInfo(user.timezone) if user else timezone.utc
         except (ValueError, ZoneInfoNotFoundError):
@@ -83,23 +83,29 @@ def evaluate_deadlines_and_notify(
             title = ""
             body = ""
 
-            if delta.total_seconds() < 0:
+            reminder = task.reminder_minutes
+            push_until = due
+            reminder_key = f"{user_id}:reminder:{task.id}:{due.isoformat()}:{reminder}"
+            reminder_due = reminder is not None and -REMINDER_GRACE < delta <= timedelta(minutes=reminder)
+            if reminder_due and delta < timedelta(0):
+                reminder_due = not db.query(Notification.id).filter_by(deduplication_key=reminder_key).first()
+            if reminder_due:
+                notif_type = "task_reminder"
+                dedup_key = reminder_key
+                title = f"Lembrete de entrega: {task.title}"
+                body = f"Prazo em {local_due}."
+                push_until = due + REMINDER_GRACE
+            elif delta < timedelta(0):
                 notif_type = "task_overdue"
                 dedup_key = f"{user_id}:overdue:{task.id}:{today_key}"
                 title = f"Tarefa atrasada: {task.title}"
                 body = f"O prazo venceu em {local_due}."
-            elif task.reminder_minutes is not None:
-                if delta <= timedelta(minutes=task.reminder_minutes):
-                    notif_type = "task_reminder"
-                    dedup_key = f"{user_id}:reminder:{task.id}:{due.isoformat()}:{task.reminder_minutes}"
-                    title = f"Lembrete de entrega: {task.title}"
-                    body = f"Prazo em {local_due}."
-            elif delta <= timedelta(hours=2):
+            elif reminder is None and delta <= timedelta(hours=2):
                 notif_type = "task_due_2h"
                 dedup_key = f"{user_id}:due2h:{task.id}:{due.isoformat()}"
                 title = f"Entrega em menos de 2h: {task.title}"
                 body = f"Prazo final em {local_due}."
-            elif delta <= timedelta(hours=24):
+            elif reminder is None and delta <= timedelta(hours=24):
                 notif_type = "task_due_24h"
                 dedup_key = f"{user_id}:due24h:{task.id}:{due.isoformat()}"
                 title = f"Prazo nas próximas 24h: {task.title}"
@@ -124,29 +130,31 @@ def evaluate_deadlines_and_notify(
                 deduplication_key=dedup_key, related_task_id=task.id, webhook_sent=webhook_ok,
             )
             db.add(notice)
-            if delta > timedelta(0):
-                queue_push(db, notice, devices, due)
+            if push_until > now:
+                queue_push(db, notice, devices, push_until)
             run.items_created += 1
 
         if devices:
-            starting_soon = db.query(CalendarEvent).filter(
+            upcoming = db.query(CalendarEvent).filter(
                 CalendarEvent.user_id == user_id, CalendarEvent.deleted_at.is_(None),
                 CalendarEvent.linked_task_id.is_(None), CalendarEvent.all_day.is_(False),
-                CalendarEvent.start_at > now, CalendarEvent.start_at <= now + timedelta(minutes=30),
+                CalendarEvent.start_at > now - REMINDER_GRACE, CalendarEvent.start_at <= now + timedelta(days=1),
             )
-            for event in starting_soon:
+            for event in upcoming:
                 starts_at = ensure_utc(event.start_at)
-                key = f"{user_id}:event-reminder:{event.id}:{starts_at.isoformat()}"
-                if db.query(Notification.id).filter_by(deduplication_key=key).first():
+                if starts_at - timedelta(minutes=event.reminder_minutes) > now:
+                    continue
+                keys = event_reminder_keys(event)
+                if db.query(Notification.id).filter(Notification.deduplication_key.in_(keys)).first():
                     continue
                 notice = Notification(
-                    user_id=user_id, notification_type="event_reminder", deduplication_key=key,
-                    title=f"Compromisso em breve: {event.title}"[:200],
-                    body=f"Início em {starts_at.astimezone(zone).strftime('%d/%m/%Y às %H:%M')}.",
+                    user_id=user_id, notification_type="event_reminder", deduplication_key=keys[0],
+                    title=f"Compromisso na agenda: {event.title}"[:200],
+                    body=f"Horário marcado para {starts_at.astimezone(zone).strftime('%d/%m/%Y às %H:%M')}.",
                     related_event_id=event.id,
                 )
                 db.add(notice)
-                queue_push(db, notice, devices, starts_at)
+                queue_push(db, notice, devices, starts_at + REMINDER_GRACE)
                 run.items_created += 1
 
         run.status = "completed"

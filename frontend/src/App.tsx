@@ -12,7 +12,7 @@ import { AccountPage } from "./features/settings/AccountPage";
 import { PrivacyPage } from "./features/settings/PrivacyPage";
 import { SubjectsPage } from "./features/subjects/SubjectsPage";
 import { TasksPage } from "./features/tasks/TasksPage";
-import { apiFetch, setCsrfToken } from "./lib/api";
+import { ApiError, apiFetch, setCsrfToken } from "./lib/api";
 import { useUnreadNotifications } from "./lib/useUnreadNotifications";
 import { useAndroidRelease } from "./lib/androidRelease";
 import { User } from "./types";
@@ -20,6 +20,7 @@ import { User } from "./types";
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [logoutError, setLogoutError] = useState("");
   const { hasUnread, refreshUnread } = useUnreadNotifications(user?.id);
   const { androidDownload, androidUpdate } = useAndroidRelease();
 
@@ -34,7 +35,15 @@ export default function App() {
   }, []);
 
   async function handleLogout() {
-    await apiFetch("/auth/logout", { method: "POST" }).catch(() => {});
+    try {
+      await apiFetch("/auth/logout", { method: "POST" });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) {
+        setLogoutError("Não foi possível sair da conta. Tente novamente.");
+        return;
+      }
+    }
+    setLogoutError("");
     setCsrfToken("");
     setUser(null);
   }
@@ -57,6 +66,7 @@ export default function App() {
     <BrowserRouter>
       <Layout user={user} onLogout={handleLogout} hasUnread={hasUnread}>
         <AndroidUpdateNotice release={androidUpdate} />
+        {logoutError && <p className="notice notice-error mb-4" role="alert">{logoutError}</p>}
         <Routes>
           <Route path="/" element={<DashboardPage user={user} onNoticesChanged={refreshUnread} />} />
           <Route path="/tasks" element={<TasksPage key={user.id} user={user} />} />

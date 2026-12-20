@@ -201,9 +201,10 @@ export function TasksPage({ user }: { user: User }) {
             <label className="form-label">Esforço estimado (minutos)
               <input type="number" className="field" min={1} max={1440} value={form.estimated_minutes} onChange={(e) => patch({ estimated_minutes: e.target.value })} />
             </label>
-            <label className="form-label">Lembrete antes do prazo
+            <label className="form-label">Lembrete
               <select className="field" value={form.reminder_minutes} onChange={(e) => patch({ reminder_minutes: e.target.value })}>
                 <option value="">Padrão (24 h e 2 h)</option>
+                <option value="0">No horário do prazo</option>
                 {[[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [1440, "1 dia"], [2880, "2 dias"], [10080, "1 semana"]].map(([key, label]) =>
                   <option key={key} value={key}>{label}</option>)}
               </select>

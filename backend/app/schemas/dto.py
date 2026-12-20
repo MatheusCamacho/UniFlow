@@ -123,7 +123,7 @@ class TaskCreate(BaseModel):
     priority: TaskPriority = "normal"
     due_at: datetime | None = None
     estimated_minutes: int | None = Field(default=None, gt=0, le=1440)
-    reminder_minutes: int | None = Field(default=None, gt=0, le=10080)
+    reminder_minutes: int | None = Field(default=None, ge=0, le=10080)
     sync_due_to_google: bool = False
 
 
@@ -135,7 +135,7 @@ class TaskUpdate(BaseModel):
     priority: TaskPriority | None = None
     due_at: datetime | None = None
     estimated_minutes: int | None = Field(default=None, gt=0, le=1440)
-    reminder_minutes: int | None = Field(default=None, gt=0, le=10080)
+    reminder_minutes: int | None = Field(default=None, ge=0, le=10080)
     sync_due_to_google: bool | None = None
 
 
@@ -178,6 +178,7 @@ class EventCreate(BaseModel):
     end_date: date | None = None
     timezone: str = "America/Sao_Paulo"
     sync_to_google: bool = False
+    reminder_minutes: int = Field(default=30, ge=0, le=1440)
     repeat_every: Literal["daily", "weekly", "biweekly"] | None = None
     repeat_count: int = Field(default=1, ge=1, le=104)
 
@@ -203,6 +204,7 @@ class EventUpdate(BaseModel):
     end_date: date | None = None
     sync_to_google: bool | None = None
     timezone: str | None = None
+    reminder_minutes: int | None = Field(default=None, ge=0, le=1440)
 
 
 class EventGoogleSyncOut(BaseModel):
@@ -239,6 +241,7 @@ class EventOut(ORMModel):
     google_sync: EventGoogleSyncOut | None = None
     source_name: str | None = None
     task_estimated_minutes: int | None = None
+    reminder_minutes: int
 
     @field_serializer("start_at", "end_at", "created_at", "updated_at", "deleted_at")
     def serialize_timed_event(self, value: datetime | None) -> datetime | None:

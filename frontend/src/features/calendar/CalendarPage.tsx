@@ -55,7 +55,7 @@ type Scope = keyof typeof scopeLabels;
 
 const emptyNotes = { title: "", description: "", location: "" };
 
-function GoogleEventStatus({ event }: { event: CalendarEvent }) {
+function GoogleEventStatus({ event, zone }: { event: CalendarEvent; zone: string }) {
   const sync = event.google_sync;
   if (!sync) return <p className="mt-1 text-xs text-muted">{event.origin === "ics" ? event.source_name || "Calendário importado (.ics)" : "Só no UniFlow"}</p>;
   const calendar = sync.calendar_id === "primary" ? "Calendário principal" : sync.calendar_id;
@@ -65,7 +65,7 @@ function GoogleEventStatus({ event }: { event: CalendarEvent }) {
         {syncLabels[sync.status]}
       </span>
       <span className="min-w-0 break-all">Google · {calendar}</span>
-      {sync.last_synced_at && <span>Última alteração sincronizada em {formatDateTime(sync.last_synced_at)}</span>}
+      {sync.last_synced_at && <span>Última alteração sincronizada em {formatDateTime(sync.last_synced_at, zone)}</span>}
       {sync.connection_status !== "connected" && (
         <Link to="/integrations" className="font-semibold text-accent hover:underline">
           {sync.connection_status === "needs_reauth" ? "Reconectar Google" : "Conexão indisponível"}
@@ -125,6 +125,7 @@ export function CalendarPage({ user }: { user: User }) {
   const [eventType, setEventType] = useState<CalendarEvent["event_type"]>("academic");
   const [start, setStart] = useState("09:00");
   const [duration, setDuration] = useState<number>(60);
+  const [reminder, setReminder] = useState(30);
   const [allDay, setAllDay] = useState(false);
   const [lastDay, setLastDay] = useState("");
   const [customEnd, setCustomEnd] = useState(false);
@@ -142,14 +143,11 @@ export function CalendarPage({ user }: { user: User }) {
 
   async function load() {
     const version = ++loadVersion.current;
-    const [calendarEvents, googleStatus] = await Promise.all([
-      apiFetch<CalendarEvent[]>("/events"),
-      apiFetch<GoogleStatus>("/integrations/google/status"),
-    ]);
-    if (version === loadVersion.current) {
-      setEvents(calendarEvents);
-      setGoogle(googleStatus);
-    }
+    void apiFetch<GoogleStatus>("/integrations/google/status")
+      .then((status) => { if (version === loadVersion.current) setGoogle(status); })
+      .catch(() => {});
+    const calendarEvents = await apiFetch<CalendarEvent[]>("/events");
+    if (version === loadVersion.current) setEvents(calendarEvents);
     return calendarEvents;
   }
 
@@ -159,7 +157,10 @@ export function CalendarPage({ user }: { user: User }) {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") load().catch(() => {});
     }, 30_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      ++loadVersion.current;
+      window.clearInterval(timer);
+    };
   }, []);
 
   function selectDay(value: string) {
@@ -193,6 +194,7 @@ export function CalendarPage({ user }: { user: User }) {
     setEventType("academic");
     setStart("09:00");
     setDuration(60);
+    setReminder(30);
     setAllDay(false);
     setLastDay("");
     setCustomEnd(false);
@@ -217,6 +219,7 @@ export function CalendarPage({ user }: { user: User }) {
     setEventType(event.event_type);
     setStart(clock.format(startTime));
     setDuration(preset?.[0] ?? 60);
+    setReminder(event.reminder_minutes ?? 30);
     setAllDay(event.all_day);
     setLastDay(event.all_day && event.end_date ? dayKey(addDays(dateFromKey(event.end_date), -1)) : "");
     setCustomEnd(!event.all_day && !preset);
@@ -254,6 +257,10 @@ export function CalendarPage({ user }: { user: User }) {
       setFeedback({ text: "Digite um título com pelo menos dois caracteres.", error: true });
       return;
     }
+    if (!allDay && (!Number.isFinite(+startDate) || !Number.isFinite(+endDate))) {
+      setFeedback({ text: "Escolha um horário válido no fuso da sua conta.", error: true });
+      return;
+    }
     if (!allDay && !(endDate > startDate)) {
       setFeedback({ text: "O término precisa ser depois do início.", error: true });
       return;
@@ -283,6 +290,7 @@ export function CalendarPage({ user }: { user: User }) {
           title: title.trim(), event_type: eventType, ...schedule,
           location: location.trim() || null, description: description.trim() || null,
           subject_id: subjectId || null, sync_to_google: syncGoogle, timezone: zone,
+          ...(!allDay ? { reminder_minutes: reminder } : {}),
           ...(!editing && frequency ? { repeat_every: frequency, repeat_count: repeats } : {}),
         }),
       });
@@ -565,7 +573,7 @@ export function CalendarPage({ user }: { user: User }) {
                           {event.location && <span className="inline-flex items-center gap-1"><MapPin size={12} />{event.location}</span>}
                         </p>
                         {event.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted">{event.description}</p>}
-                        <GoogleEventStatus event={event} />
+                        <GoogleEventStatus event={event} zone={zone} />
                         {event.is_read_only && <details className="mt-2">
                           <summary className="cursor-pointer text-xs font-semibold text-accent">Vincular disciplina</summary>
                           <select className="field mt-1" aria-label={`Disciplina de ${event.title}`} disabled={saving}
@@ -625,6 +633,17 @@ export function CalendarPage({ user }: { user: User }) {
           {!allDay && (
             <div className="grid gap-3.5">
               <TimeFields label="Início" value={start} onChange={setStart} />
+              <label className="form-label">Lembrete
+                <select className="field" value={reminder} onChange={(e) => setReminder(Number(e.target.value))}>
+                  <option value={0}>No horário do evento</option>
+                  <option value={5}>5 min antes</option>
+                  <option value={15}>15 min antes</option>
+                  <option value={30}>30 min antes</option>
+                  <option value={60}>1 h antes</option>
+                  <option value={120}>2 h antes</option>
+                  <option value={1440}>1 dia antes</option>
+                </select>
+              </label>
               <fieldset>
                 <legend className="mb-1.5 text-sm font-semibold">Duração</legend>
                 <div className="grid grid-cols-4 gap-1.5">
@@ -685,7 +704,7 @@ export function CalendarPage({ user }: { user: User }) {
             </select>
           </label>}
           {!!conflicts.length && <p role="status" className="notice">Conflito de horário com {conflicts.slice(0, 3).map((event) => event.title).join(", ")}{conflicts.length > 3 ? ` e mais ${conflicts.length - 3}` : ""}.</p>}
-          {editedStatus?.google_sync?.is_linked && <GoogleEventStatus event={editedStatus} />}
+          {editedStatus?.google_sync?.is_linked && <GoogleEventStatus event={editedStatus} zone={zone} />}
           <label className="flex min-h-9 items-center gap-2 text-sm font-medium">
             <input type="checkbox" className="h-4 w-4 accent-accent" checked={syncGoogle} onChange={(e) => setSyncGoogle(e.target.checked)} />
             {editedStatus?.google_sync?.is_linked ? "Sincronizar mudanças com Google Calendar" : "Enviar ao Google Calendar"}

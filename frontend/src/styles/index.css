@@ -75,6 +75,10 @@ h1, h2, .font-editorial { font-family: inherit; letter-spacing: -0.045em; }
   .stat-icon { @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent; }
 }
 
+@media (max-width: 767px) {
+  html { scroll-padding-block-end: calc(5rem + env(safe-area-inset-bottom)); }
+}
+
 :focus-visible { outline: 2px solid #8b71e8; outline-offset: 3px; }
 
 @media (prefers-reduced-motion: reduce) {

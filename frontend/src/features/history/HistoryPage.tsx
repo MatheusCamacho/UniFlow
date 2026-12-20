@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, RotateCcw, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { API_URL, apiFetch, formatDateTime } from "../../lib/api";
@@ -28,9 +28,11 @@ export function HistoryPage({ user }: { user: User }) {
   const [restoring, setRestoring] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const loadMoreRequest = useRef<AbortController>();
 
-  async function loadTrash() {
-    const [tasks, events] = await Promise.all([apiFetch<Task[]>("/tasks?deleted=true"), apiFetch<CalendarEvent[]>("/events?deleted=true")]);
+  async function loadTrash(signal?: AbortSignal) {
+    const [tasks, events] = await Promise.all([apiFetch<Task[]>("/tasks?deleted=true", { signal }), apiFetch<CalendarEvent[]>("/events?deleted=true", { signal })]);
+    if (signal?.aborted) return;
     setTrash({ tasks, events: events.filter((event) => !event.is_read_only && !event.linked_task_id) });
   }
 
@@ -61,7 +63,7 @@ export function HistoryPage({ user }: { user: User }) {
     setLoading(true);
     setError("");
     const controller = new AbortController();
-    const request = view === "trash" ? loadTrash() : loadActivity(controller.signal).then((items) => {
+    const request = view === "trash" ? loadTrash(controller.signal) : loadActivity(controller.signal).then((items) => {
       if (!controller.signal.aborted) {
         setActivity(items);
         setMore(items.length === 200);
@@ -69,19 +71,27 @@ export function HistoryPage({ user }: { user: User }) {
     });
     request.catch((err: Error) => { if (!controller.signal.aborted) setError(err.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      loadMoreRequest.current?.abort();
+    };
   }, [view, start, end, search, kind, institution]);
 
   async function next() {
+    if (loading) return;
+    const request = new AbortController();
+    loadMoreRequest.current = request;
     setLoading(true);
     try {
-      const items = await loadActivity(undefined, activity[activity.length - 1]);
-      setActivity((current) => [...current, ...items]);
-      setMore(items.length === 200);
+      const items = await loadActivity(request.signal, activity[activity.length - 1]);
+      if (!request.signal.aborted) {
+        setActivity((current) => [...current, ...items]);
+        setMore(items.length === 200);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível carregar mais registros.");
+      if (!request.signal.aborted) setError(err instanceof Error ? err.message : "Não foi possível carregar mais registros.");
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }
 
@@ -151,7 +161,7 @@ export function HistoryPage({ user }: { user: User }) {
         {item.action !== "deleted" && item.kind !== "subject" && <Link className="text-xs font-semibold text-accent hover:underline"
           to={item.kind === "task" ? `/tasks?task=${item.item_id}` : `/calendar?event=${item.item_id}`}>Abrir {kinds[item.kind].toLowerCase()}</Link>}
       </article>) : rows.map(({ item, kind: type, type: endpoint }) => <article key={item.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-48">
           <h2 className="break-words text-sm font-bold">{item.title}</h2>
           <p className="text-xs text-muted">{[kinds[type], item.subject && subjectLabel(item.subject), formatDateTime(item.deleted_at, user.timezone)].filter(Boolean).join(" · ")}</p>
           {item.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted">{item.description}</p>}

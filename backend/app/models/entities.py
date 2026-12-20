@@ -127,6 +127,8 @@ class CalendarEvent(Base, TimestampMixin):
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     timezone: Mapped[str] = mapped_column(String(64), default="America/Sao_Paulo", nullable=False)
 
+    reminder_minutes: Mapped[int] = mapped_column(Integer, default=30, server_default="30", nullable=False)
+
     # origin: uniflow | google | ics | task
     origin: Mapped[str] = mapped_column(String(20), default="uniflow", nullable=False)
     sync_to_google: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

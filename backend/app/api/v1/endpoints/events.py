@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.activity import record_activity
@@ -88,9 +89,14 @@ def list_events(
     if origin:
         q = q.filter(CalendarEvent.origin == origin)
     if start:
-        q = q.filter((CalendarEvent.start_at >= start) | (CalendarEvent.start_date >= start.date()))
+        q = q.filter(or_(
+            CalendarEvent.end_at > ensure_utc(start),
+            and_(CalendarEvent.end_at.is_(None), CalendarEvent.start_at >= ensure_utc(start)),
+            CalendarEvent.end_date > start.date(),
+            and_(CalendarEvent.end_date.is_(None), CalendarEvent.start_date >= start.date()),
+        ))
     if end:
-        q = q.filter((CalendarEvent.start_at <= end) | (CalendarEvent.start_date <= end.date()))
+        q = q.filter(or_(CalendarEvent.start_at <= ensure_utc(end), CalendarEvent.start_date <= end.date()))
 
     events = q.order_by(CalendarEvent.start_at.asc().nullslast(), CalendarEvent.start_date.asc().nullslast()).all()
     return _with_google_status(db, user.id, events)
@@ -200,7 +206,7 @@ def update_event(
 
     changes = payload.model_dump(exclude_unset=True)
     require_owned_subject(db, user.id, changes.get("subject_id"))
-    if any(field in changes and changes[field] is None for field in ("title", "event_type", "all_day", "sync_to_google", "timezone")):
+    if any(field in changes and changes[field] is None for field in ("title", "event_type", "all_day", "sync_to_google", "timezone", "reminder_minutes")):
         raise HTTPException(status_code=422, detail="Os campos obrigatórios do evento não podem ficar vazios.")
     zone = _checked_zone(changes.get("timezone", event.timezone))
     rows = _members(db, event, scope)

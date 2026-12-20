@@ -2,6 +2,12 @@ export const API_URL = import.meta.env.VITE_API_URL || "/api/v1";
 
 let csrfToken = "";
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export function setCsrfToken(token: string) {
   csrfToken = token;
 }
@@ -32,7 +38,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     } catch {
       // ignora resposta não JSON
     }
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
 
   if (res.status === 204) {

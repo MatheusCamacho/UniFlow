@@ -2,7 +2,7 @@ import base64
 import hashlib
 import secrets
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError
 from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.config import get_settings
@@ -19,7 +19,7 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
     """Verifica senha em texto puro contra o hash Argon2id armazenado."""
     try:
         return _password_hasher.verify(password_hash, plain_password)
-    except VerifyMismatchError:
+    except (InvalidHashError, VerificationError):
         return False
 
 
@@ -40,8 +40,10 @@ def _get_fernet() -> Fernet:
     if key and key != "troque_por_uma_chave_fernet_valida":
         try:
             return Fernet(key.encode("utf-8"))
-        except Exception:
+        except ValueError:
             pass
+    if settings.app_env == "production":
+        raise RuntimeError("Configure uma chave de criptografia válida no servidor.")
     # Fallback determinístico apenas para desenvolvimento local
     derived = base64.urlsafe_b64encode(
         hashlib.sha256(settings.app_secret_key.encode("utf-8")).digest()

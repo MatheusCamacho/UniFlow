@@ -40,10 +40,10 @@ def activity(
 ):
     zone = ZoneInfo(user.timezone)
     query = db.query(ActivityEntry).filter_by(user_id=user.id)
-    if start:
-        query = query.filter(ActivityEntry.created_at >= datetime.combine(start, time.min, tzinfo=zone))
+    if start and start != date.min:
+        query = query.filter(ActivityEntry.created_at >= ensure_utc(datetime.combine(start, time.min, tzinfo=zone)))
     if end and end != date.max:
-        query = query.filter(ActivityEntry.created_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone))
+        query = query.filter(ActivityEntry.created_at < ensure_utc(datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone)))
     if before:
         cutoff = ensure_utc(before)
         earlier = ActivityEntry.created_at < cutoff

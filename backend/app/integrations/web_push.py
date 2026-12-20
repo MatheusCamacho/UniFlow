@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from cryptography.fernet import InvalidToken
 from sqlalchemy.orm import Session
@@ -13,8 +13,16 @@ from app.integrations.android_push import native_push_configured, send_native_pu
 from app.models.entities import CalendarEvent, Notification, PushDelivery, PushDevice, Task, UserSession
 
 logger = logging.getLogger("uniflow.push")
+REMINDER_GRACE = timedelta(minutes=30)
 # Android's Chrome push service. Match the full URL and never follow redirects.
 ENDPOINT_PATTERN = r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9_:.~-]{1,1900}"
+
+
+def event_reminder_keys(event: CalendarEvent) -> tuple[str, ...]:
+    start = ensure_utc(event.start_at)
+    base = f"{event.user_id}:event-reminder:{event.id}:{start.isoformat()}"
+    current = f"{base}:{event.reminder_minutes}"
+    return (current, base) if event.reminder_minutes == 30 else (current,)
 
 
 def web_push_configured() -> bool:
@@ -97,8 +105,23 @@ def deliver_pending_pushes(db: Session, user_id: str, notification_id: str | Non
             if not item or item.deleted_at or (isinstance(item, Task) and item.status == "completed"):
                 db.delete(delivery)
                 continue
-            expected_time = item.due_at if isinstance(item, Task) else item.start_at
-            if ensure_utc(expected_time) != ensure_utc(delivery.expires_at):
+            scheduled = ensure_utc(item.due_at if isinstance(item, Task) else item.start_at)
+            if scheduled is None or (isinstance(item, CalendarEvent) and item.all_day):
+                db.delete(delivery)
+                continue
+            valid_expirations = {scheduled}
+            if isinstance(item, CalendarEvent):
+                if notice.deduplication_key not in event_reminder_keys(item):
+                    db.delete(delivery)
+                    continue
+                valid_expirations.add(scheduled + REMINDER_GRACE)
+            elif notice.notification_type == "task_reminder":
+                key = f"{item.user_id}:reminder:{item.id}:{scheduled.isoformat()}:{item.reminder_minutes}"
+                if notice.deduplication_key != key:
+                    db.delete(delivery)
+                    continue
+                valid_expirations.add(scheduled + REMINDER_GRACE)
+            if ensure_utc(delivery.expires_at) not in valid_expirations:
                 db.delete(delivery)
                 continue
         try:
@@ -123,9 +146,13 @@ def deliver_pending_pushes(db: Session, user_id: str, notification_id: str | Non
             removed_devices.add(device.id)
             db.delete(device)
         elif 200 <= code < 300 or delivery.attempts >= 2 or (400 <= code < 500 and code != 429):
-            if 200 <= code < 300 and is_test:
-                logger.info("Alerta de teste aceito pelo serviço de push: %s", notice.id)
-            elif not 200 <= code < 300:
+            if 200 <= code < 300:
+                logger.info(
+                    "%s aceito pelo serviço de push: %s",
+                    "Alerta de teste" if is_test else "Lembrete",
+                    notice.id,
+                )
+            else:
                 logger.warning("O serviço de push recusou um lembrete (HTTP %s).", code)
             db.delete(delivery)
         else:

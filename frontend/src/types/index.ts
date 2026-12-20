@@ -55,6 +55,7 @@ export interface CalendarEvent {
   google_sync: EventGoogleSync | null;
   source_name: string | null;
   task_estimated_minutes: number | null;
+  reminder_minutes: number;
   series_id: string | null;
   created_at: string;
   updated_at: string;

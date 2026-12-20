@@ -26,8 +26,8 @@ public final class PushMessagingService extends FirebaseMessagingService {
         String text;
         switch (kind) {
             case "test": text = "Teste de notificação do UniFlow."; break;
-            case "event": text = "Um compromisso começa em breve."; break;
-            case "task": text = "Uma tarefa vence em breve."; break;
+            case "event": text = "Você tem um compromisso na agenda."; break;
+            case "task": text = "Confira o prazo de uma tarefa."; break;
             default: return;
         }
 

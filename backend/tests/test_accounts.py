@@ -261,7 +261,7 @@ async def test_android_push_opt_in_event_reminder_and_logout(account_clients, mo
     from cryptography.hazmat.primitives import serialization
     from app.core.config import get_settings
     from app.db.base import utcnow
-    from app.integrations import web_push
+    from app.integrations import notifier, web_push
     from app.models.entities import Notification, PushDelivery
 
     first, second, engine = account_clients
@@ -291,9 +291,18 @@ async def test_android_push_opt_in_event_reminder_and_logout(account_clients, mo
     then = utcnow() + timedelta(minutes=20)
     item = await first.post("/api/v1/events", json={
         "title": "Aula do Android", "start_at": then.isoformat(), "end_at": (then + timedelta(hours=1)).isoformat(),
+        "reminder_minutes": 0,
     }, headers=csrf)
     assert item.status_code == 201
     path = "/api/v1/integrations/deadlines/check"
+    monkeypatch.setattr(notifier, "utcnow", lambda: then - timedelta(seconds=1))
+    assert (await first.post(path, headers=csrf)).status_code == 200
+    with Session(engine) as db:
+        assert db.query(Notification).count() == 0
+        assert db.query(PushDelivery).count() == 0
+
+    monkeypatch.setattr(notifier, "utcnow", lambda: then + timedelta(seconds=17))
+    monkeypatch.setattr(web_push, "utcnow", lambda: then + timedelta(seconds=17))
     for _ in range(2):
         assert (await first.post(path, headers=csrf)).status_code == 200
     sent = []
@@ -307,6 +316,7 @@ async def test_android_push_opt_in_event_reminder_and_logout(account_clients, mo
         assert sent == [endpoint]
         assert db.query(PushDelivery).count() == 0
 
+    monkeypatch.setattr(web_push, "utcnow", utcnow)
     test_path = "/api/v1/notifications/push/test"
     assert (await second.post(test_path, json={"endpoint": endpoint}, headers=other_csrf)).status_code == 409
     result = await first.post(test_path, json={"endpoint": endpoint}, headers=csrf)
@@ -386,3 +396,56 @@ async def test_native_push_pairs_once_replaces_browser_and_rotates_token(account
     assert (await first.put(native + "/token", json=rotation)).status_code == 401
     assert (await second.delete(native, headers=other_csrf)).status_code == 204
     assert not (await second.get(native + "/status")).json()["enabled"]
+
+
+@pytest.mark.anyio
+async def test_reminder_options_keep_one_hour_and_notify_at_deadline(account_clients, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.core.security import encrypt_secret
+    from app.integrations import notifier, web_push
+    from app.models.entities import Notification, PushDevice, UserSession
+
+    first, _, engine = account_clients
+    owner = (await create_account(first, "reminder-timing@example.com")).json()
+    user_id = owner["user"]["id"]
+    csrf = {"X-CSRF-Token": owner["csrf_token"]}
+    due = datetime(2026, 12, 21, 14, tzinfo=timezone.utc)
+    with Session(engine) as db:
+        session = db.query(UserSession).filter_by(user_id=user_id).one()
+        db.add(PushDevice(
+            session_id=session.id, endpoint_hash="fcm-test-device", transport="android",
+            subscription_encrypted=encrypt_secret('{"token":"fake-fcm-token"}'),
+        ))
+        db.commit()
+
+    event_data = {"start_at": due.isoformat(), "end_at": (due + timedelta(hours=2)).isoformat()}
+    early = await first.post("/api/v1/events", json={"title": "Aula", **event_data, "reminder_minutes": 60}, headers=csrf)
+    default = await first.post("/api/v1/events", json={"title": "Prova", **event_data}, headers=csrf)
+    deadline = await first.post("/api/v1/tasks", json={"title": "Entrega", "due_at": due.isoformat(), "reminder_minutes": 0}, headers=csrf)
+    assert early.json()["reminder_minutes"] == 60
+    assert default.json()["reminder_minutes"] == 30
+    assert deadline.json()["reminder_minutes"] == 0
+    between = await first.get("/api/v1/events", params={
+        "start": (due + timedelta(hours=1)).isoformat(), "end": (due + timedelta(hours=3)).isoformat(),
+    })
+    assert {event["id"] for event in between.json()} == {early.json()["id"], default.json()["id"]}
+
+    monkeypatch.setattr(web_push, "native_push_configured", lambda: True)
+    sent = []
+    monkeypatch.setattr(web_push, "send_native_push", lambda token, notice, ttl: sent.append(notice.title) or 200)
+    phases = [
+        (due - timedelta(hours=1, seconds=1), []),
+        (due - timedelta(hours=1) + timedelta(seconds=19), ["Compromisso na agenda: Aula"]),
+        (due - timedelta(minutes=30) + timedelta(seconds=19), ["Compromisso na agenda: Aula", "Compromisso na agenda: Prova"]),
+        (due + timedelta(seconds=19), ["Compromisso na agenda: Aula", "Compromisso na agenda: Prova", "Lembrete de entrega: Entrega"]),
+    ]
+    for current_time, expected in phases:
+        monkeypatch.setattr(notifier, "utcnow", lambda: current_time)
+        monkeypatch.setattr(web_push, "utcnow", lambda: current_time)
+        with Session(engine) as db:
+            notifier.evaluate_deadlines_and_notify(db, user_id)
+            notifier.evaluate_deadlines_and_notify(db, user_id)
+            if current_time >= due:
+                assert db.query(Notification).filter_by(notification_type="task_reminder").count() == 1
+            web_push.deliver_pending_pushes(db, user_id)
+        assert sent == expected

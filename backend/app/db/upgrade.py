@@ -12,7 +12,10 @@ def upgrade_schema(engine) -> None:
         "push_devices": {"transport": "VARCHAR(12) NOT NULL DEFAULT 'web'", "fcm_token_hash": "VARCHAR(64)"},
         "tasks": {"reminder_minutes": "INTEGER"},
         "activity_entries": {"institution": "VARCHAR(120)", "note": "TEXT"},
-        "calendar_events": {"series_id": "VARCHAR(36)", "series_index": "INTEGER"},
+        "calendar_events": {
+            "series_id": "VARCHAR(36)", "series_index": "INTEGER",
+            "reminder_minutes": "INTEGER NOT NULL DEFAULT 30",
+        },
     }
     with engine.begin() as connection:
         if connection.dialect.name == "postgresql":
