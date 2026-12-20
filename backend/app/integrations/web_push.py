@@ -44,13 +44,17 @@ def _send(subscription: dict, notice: Notification, ttl: int) -> int:
     if not re.fullmatch(ENDPOINT_PATTERN, subscription["endpoint"]):
         return 410
     settings = get_settings()
+    if notice.notification_type == "android_test":
+        kind = "test"
+    else:
+        kind = "event" if notice.related_event_id else "task"
     with NoRedirectSession() as session:
         try:
             reply = webpush(
                 subscription_info=subscription, vapid_private_key=settings.push_vapid_private_key,
                 vapid_claims={"sub": settings.push_vapid_subject}, timeout=4, ttl=ttl,
                 # Keep private calendar and task titles off the lock screen.
-                data=json.dumps({"id": notice.id, "kind": "event" if notice.related_event_id else "task"}),
+                data=json.dumps({"id": notice.id, "kind": kind}),
                 requests_session=session,
             )
             return reply.status_code
@@ -77,17 +81,19 @@ def deliver_pending_pushes(db: Session, user_id: str) -> None:
             continue
         ttl = int((ensure_utc(delivery.expires_at) - now).total_seconds())
         session = db.get(UserSession, device.session_id)
-        if ttl <= 0 or notice.read_at or not session or session.revoked_at:
+        is_test = notice.notification_type == "android_test"
+        if ttl <= 0 or (notice.read_at and not is_test) or not session or session.revoked_at:
             db.delete(delivery)
             continue
-        item = db.get(Task, notice.related_task_id) if notice.related_task_id else db.get(CalendarEvent, notice.related_event_id)
-        if not item or item.deleted_at or (isinstance(item, Task) and item.status == "completed"):
-            db.delete(delivery)
-            continue
-        expected_time = item.due_at if isinstance(item, Task) else item.start_at
-        if ensure_utc(expected_time) != ensure_utc(delivery.expires_at):
-            db.delete(delivery)
-            continue
+        if not is_test:
+            item = db.get(Task, notice.related_task_id) if notice.related_task_id else db.get(CalendarEvent, notice.related_event_id)
+            if not item or item.deleted_at or (isinstance(item, Task) and item.status == "completed"):
+                db.delete(delivery)
+                continue
+            expected_time = item.due_at if isinstance(item, Task) else item.start_at
+            if ensure_utc(expected_time) != ensure_utc(delivery.expires_at):
+                db.delete(delivery)
+                continue
         try:
             subscription = json.loads(decrypt_secret(device.subscription_encrypted))
         except (ValueError, InvalidToken):
@@ -105,7 +111,9 @@ def deliver_pending_pushes(db: Session, user_id: str) -> None:
             removed_devices.add(device.id)
             db.delete(device)
         elif 200 <= code < 300 or delivery.attempts >= 2 or (400 <= code < 500 and code != 429):
-            if not 200 <= code < 300:
+            if 200 <= code < 300 and is_test:
+                logger.info("Alerta de teste aceito pelo serviço de push: %s", notice.id)
+            elif not 200 <= code < 300:
                 logger.warning("O serviço de push recusou um lembrete (HTTP %s).", code)
             db.delete(delivery)
         else:

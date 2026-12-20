@@ -32,8 +32,9 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("push", (event) => {
   let payload = {};
   try { payload = event.data?.json() ?? {}; } catch {}
-  const body = payload.kind === "event" ? "Você tem um compromisso em breve." : "Você tem um prazo chegando.";
-  event.waitUntil(self.registration.showNotification("UniFlow", {
+  const test = payload.kind === "test";
+  const body = test ? "UniFlow" : payload.kind === "event" ? "Você tem um compromisso em breve." : "Você tem um prazo chegando.";
+  event.waitUntil(self.registration.showNotification(test ? "Teste" : "UniFlow", {
     body, icon: "/icon-192.png", badge: "/notification-badge.png",
     tag: typeof payload.id === "string" ? payload.id : "uniflow-reminder",
   }));
