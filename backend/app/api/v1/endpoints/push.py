@@ -1,0 +1,80 @@
+import base64
+import json
+import re
+from hashlib import sha256
+
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_session
+from app.core.config import get_settings
+from app.core.security import encrypt_secret
+from app.db.session import get_db
+from app.integrations.web_push import ENDPOINT_PATTERN, push_configured
+from app.models.entities import PushDevice, UserSession
+
+router = APIRouter(prefix="/notifications/push", tags=["Notificações"])
+
+
+class Endpoint(BaseModel):
+    endpoint: str = Field(max_length=2048, pattern="^" + ENDPOINT_PATTERN + "$")
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(pattern=r"^[A-Za-z0-9_-]{87}$")
+    auth: str = Field(pattern=r"^[A-Za-z0-9_-]{22}$")
+
+    @field_validator("p256dh")
+    @classmethod
+    def validate_public_key(cls, value: str) -> str:
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), base64.urlsafe_b64decode(value + "="))
+        return value
+
+
+class Subscription(Endpoint):
+    keys: PushKeys
+
+
+@router.get("/config")
+def config(session: UserSession = Depends(get_current_session)):
+    return {"public_key": get_settings().push_vapid_public_key if push_configured() and session.user.is_active else None}
+
+
+@router.post("/status")
+def subscription_status(payload: Endpoint, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    device = db.query(PushDevice.id).filter_by(session_id=session.id, endpoint_hash=sha256(payload.endpoint.encode()).hexdigest()).first()
+    return {"enabled": device is not None}
+
+
+@router.put("", status_code=204)
+def register(payload: Subscription, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    if not session.user.is_active:
+        raise HTTPException(403, "Usuário inativo.")
+    if not push_configured():
+        raise HTTPException(503, "Os lembretes no Android ainda estão indisponíveis.")
+    if not re.fullmatch(ENDPOINT_PATTERN, payload.endpoint):
+        raise HTTPException(422, "Este navegador não fornece uma inscrição Android compatível.")
+    fingerprint = sha256(payload.endpoint.encode()).hexdigest()
+    existing = db.query(PushDevice).filter_by(endpoint_hash=fingerprint).with_for_update().first()
+    if existing and existing.session_id != session.id:
+        db.delete(existing)
+        db.flush()
+    values = {"session_id": session.id, "subscription_encrypted": encrypt_secret(json.dumps(payload.model_dump()))}
+    insert = pg_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
+    statement = insert(PushDevice).values(endpoint_hash=fingerprint, **values)
+    db.execute(statement.on_conflict_do_update(index_elements=[PushDevice.endpoint_hash], set_=values,
+                                              where=PushDevice.session_id == session.id))
+    device = db.query(PushDevice.id).filter_by(endpoint_hash=fingerprint, session_id=session.id).first()
+    if not device:
+        raise HTTPException(409, "Inscrição em uso. Tente novamente.")
+    db.commit()
+
+
+@router.delete("", status_code=204)
+def unregister(payload: Endpoint, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    db.query(PushDevice).filter_by(session_id=session.id, endpoint_hash=sha256(payload.endpoint.encode()).hexdigest()).delete()
+    db.commit()

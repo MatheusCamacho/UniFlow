@@ -1,5 +1,5 @@
-const CACHE_NAME = "uniflow-shell-v2";
-const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "uniflow-shell-v3";
+const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -27,4 +27,28 @@ self.addEventListener("fetch", (event) => {
       || (event.request.mode === "navigate" && await caches.match("/"))
       || Response.error())
   );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data?.json() ?? {}; } catch {}
+  const body = payload.kind === "event" ? "Você tem um compromisso em breve." : "Você tem um prazo chegando.";
+  event.waitUntil(self.registration.showNotification("UniFlow", {
+    body, icon: "/icon-192.png", badge: "/notification-badge.png",
+    tag: typeof payload.id === "string" ? payload.id : "uniflow-reminder",
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const target = new URL("/notifications", self.location.origin).href;
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const current = windows.find((window) => window.url === target) ?? windows[0];
+    if (current) {
+      const next = current.url === target ? current : await current.navigate(target);
+      if (next) return next.focus();
+    }
+    return self.clients.openWindow(target);
+  })());
 });

@@ -251,3 +251,62 @@ async def test_unread_indicator_is_account_scoped_and_survives_notice_limit(acco
     assert (await first.get("/api/v1/notifications")).json()[0]["id"] == unread_id
     assert (await first.patch(f"/api/v1/notifications/{unread_id}/read", headers=csrf)).status_code == 200
     assert (await first.get("/api/v1/notifications/unread")).json() == {"unread": False}
+
+
+@pytest.mark.anyio
+async def test_android_push_opt_in_event_reminder_and_logout(account_clients, monkeypatch):
+    from base64 import urlsafe_b64encode
+    from datetime import timedelta
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization
+    from app.core.config import get_settings
+    from app.db.base import utcnow
+    from app.integrations import web_push
+    from app.models.entities import Notification, PushDelivery
+
+    first, second, engine = account_clients
+    owner = (await create_account(first, "own-push@example.com")).json()
+    another = (await create_account(second, "different-push@example.com")).json()
+    csrf = {"X-CSRF-Token": owner["csrf_token"]}
+    other_csrf = {"X-CSRF-Token": another["csrf_token"]}
+    settings = get_settings()
+    monkeypatch.setattr(settings, "push_vapid_public_key", "public-for-test")
+    monkeypatch.setattr(settings, "push_vapid_private_key", "private-for-test")
+    monkeypatch.setattr(settings, "push_vapid_subject", "https://example.com/push")
+
+    def encode(value):
+        return urlsafe_b64encode(value).decode().rstrip("=")
+
+    public = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint,
+    )
+    endpoint = "https://fcm.googleapis.com/fcm/send/uniflow-test"
+    payload = {"endpoint": endpoint, "keys": {"p256dh": encode(public), "auth": encode(b"0" * 16)}}
+    assert (await first.put("/api/v1/notifications/push", json=payload)).status_code == 403
+    forged = {**payload, "endpoint": "https://localhost/fcm/send/test"}
+    assert (await first.put("/api/v1/notifications/push", json=forged, headers=csrf)).status_code == 422
+    assert (await first.put("/api/v1/notifications/push", json=payload, headers=csrf)).status_code == 204
+    assert (await second.post("/api/v1/notifications/push/status", json={"endpoint": endpoint}, headers=other_csrf)).json() == {"enabled": False}
+
+    then = utcnow() + timedelta(minutes=20)
+    item = await first.post("/api/v1/events", json={
+        "title": "Aula do Android", "start_at": then.isoformat(), "end_at": (then + timedelta(hours=1)).isoformat(),
+    }, headers=csrf)
+    assert item.status_code == 201
+    path = "/api/v1/integrations/deadlines/check"
+    for _ in range(2):
+        assert (await first.post(path, headers=csrf)).status_code == 200
+    sent = []
+    monkeypatch.setattr(web_push, "_send", lambda subscription, notice, ttl: sent.append(subscription["endpoint"]) or 201)
+    with Session(engine) as db:
+        assert db.query(Notification).filter_by(notification_type="event_reminder").count() == 1
+        assert db.query(PushDelivery).count() == 1
+        web_push.deliver_pending_pushes(db, another["user"]["id"])
+        assert not sent
+        web_push.deliver_pending_pushes(db, owner["user"]["id"])
+        assert sent == [endpoint]
+        assert db.query(PushDelivery).count() == 0
+
+    assert (await first.post("/api/v1/auth/logout", headers=csrf)).status_code == 204
+    with Session(engine) as db:
+        assert web_push.devices_for_user(db, owner["user"]["id"]).count() == 0

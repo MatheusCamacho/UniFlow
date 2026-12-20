@@ -1,0 +1,91 @@
+import { useEffect, useState } from "react";
+import { apiFetch } from "../lib/api";
+
+function isAndroidApp() {
+  return document.referrer.startsWith("android-app://com.matheuscamacho.uniflow") ||
+    (/Android/i.test(navigator.userAgent) && window.matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches);
+}
+
+function applicationKey(value: string) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+}
+
+export function AndroidPushControls({ userId }: { userId: string }) {
+  const supported = isAndroidApp() && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [publicKey, setPublicKey] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+
+  useEffect(() => {
+    if (!supported) return;
+    const request = new AbortController();
+
+    async function load() {
+      const config = await apiFetch<{ public_key: string | null }>("/notifications/push/config", { signal: request.signal });
+      if (!config.public_key || request.signal.aborted) return;
+      setPublicKey(config.public_key);
+      const registration = await navigator.serviceWorker.getRegistration();
+      const subscription = await registration?.pushManager.getSubscription();
+      if (!subscription || request.signal.aborted) return;
+      const status = await apiFetch<{ enabled: boolean }>("/notifications/push/status", {
+        method: "POST", signal: request.signal, body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+      if (!request.signal.aborted) setEnabled(status.enabled);
+    }
+
+    void load().catch(() => {});
+    return () => request.abort();
+  }, [supported, userId]);
+
+  async function toggle() {
+    if (!publicKey || busy) return;
+    setBusy(true);
+    setFeedback("");
+    try {
+      // Ask from the user's click, before operations that can consume browser activation.
+      const permission = !enabled && Notification.permission === "default"
+        ? await Notification.requestPermission() : Notification.permission;
+      if (!enabled && permission !== "granted") {
+        setFeedback("Permita as notificações do UniFlow nas configurações do Android para receber os lembretes.");
+        return;
+      }
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration?.active) throw new Error("Feche e abra o UniFlow para terminar de preparar os lembretes.");
+      const current = await registration.pushManager.getSubscription();
+      if (enabled) {
+        if (current) {
+          await apiFetch("/notifications/push", { method: "DELETE", body: JSON.stringify({ endpoint: current.endpoint }) });
+          await current.unsubscribe();
+        }
+        setEnabled(false);
+      } else {
+        const key = applicationKey(publicKey);
+        let subscription = current;
+        const previousKey = subscription?.options.applicationServerKey;
+        if (subscription && previousKey && new Uint8Array(previousKey).some((byte, index) => byte !== key[index])) {
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+        subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        await apiFetch("/notifications/push", { method: "PUT", body: JSON.stringify(subscription.toJSON()) });
+        setEnabled(true);
+      }
+    } catch (err) {
+      setFeedback(err instanceof Error && err.name === "Error" ? err.message : "Não foi possível alterar os lembretes neste aparelho.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!supported || !publicKey) return null;
+  return <section className="panel space-y-3 p-4">
+    <h2 className="section-heading">Lembretes no Android</h2>
+    <p className="text-sm text-muted">Receba lembretes de tarefas e de compromissos com horário mesmo com o UniFlow fechado.</p>
+    <button type="button" className="button" disabled={busy} onClick={toggle}>
+      {enabled ? "Desativar neste aparelho" : "Ativar neste aparelho"}
+    </button>
+    {feedback && <p role="status" className="text-sm text-muted">{feedback}</p>}
+  </section>;
+}

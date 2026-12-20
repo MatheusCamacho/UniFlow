@@ -13,6 +13,7 @@ from app.api.v1.endpoints import (
     history,
     integrations,
     notifications,
+    push,
     subjects,
     tasks,
 )
@@ -76,6 +77,7 @@ app.include_router(events.router, prefix=API_PREFIX)
 app.include_router(history.router, prefix=API_PREFIX)
 app.include_router(integrations.router, prefix=API_PREFIX)
 app.include_router(notifications.router, prefix=API_PREFIX)
+app.include_router(push.router, prefix=API_PREFIX)
 
 
 @app.get(f"{API_PREFIX}/health/live", tags=["Diagnóstico"])

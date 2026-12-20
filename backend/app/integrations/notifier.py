@@ -4,9 +4,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.base import utcnow
+from app.db.base import ensure_utc, utcnow
 from app.integrations.http_client import request_with_retry
-from app.models.entities import Notification, SyncRun, Task, User
+from app.integrations.web_push import devices_for_user, push_configured, queue_push
+from app.models.entities import CalendarEvent, Notification, SyncRun, Task, User
 
 logger = logging.getLogger("uniflow.notifier")
 
@@ -54,6 +55,8 @@ def evaluate_deadlines_and_notify(
         webhook_owner = bool(settings.alert_webhook_url.strip()) and db.query(User.id).filter_by(
             id=user_id, email=settings.admin_email.strip().lower(),
         ).first() is not None
+
+        devices = devices_for_user(db, user_id).all() if push_configured() else []
 
         tasks = (
             db.query(Task)
@@ -116,18 +119,35 @@ def evaluate_deadlines_and_notify(
                 continue
 
             webhook_ok = webhook_owner and _send_external_webhook(title, body)
-            db.add(
-                Notification(
-                    user_id=user_id,
-                    notification_type=notif_type,
-                    title=title[:200],
-                    body=body,
-                    deduplication_key=dedup_key,
-                    related_task_id=task.id,
-                    webhook_sent=webhook_ok,
-                )
+            notice = Notification(
+                user_id=user_id, notification_type=notif_type, title=title[:200], body=body,
+                deduplication_key=dedup_key, related_task_id=task.id, webhook_sent=webhook_ok,
             )
+            db.add(notice)
+            if delta > timedelta(0):
+                queue_push(db, notice, devices, due)
             run.items_created += 1
+
+        if devices:
+            starting_soon = db.query(CalendarEvent).filter(
+                CalendarEvent.user_id == user_id, CalendarEvent.deleted_at.is_(None),
+                CalendarEvent.linked_task_id.is_(None), CalendarEvent.all_day.is_(False),
+                CalendarEvent.start_at > now, CalendarEvent.start_at <= now + timedelta(minutes=30),
+            )
+            for event in starting_soon:
+                starts_at = ensure_utc(event.start_at)
+                key = f"{user_id}:event-reminder:{event.id}:{starts_at.isoformat()}"
+                if db.query(Notification.id).filter_by(deduplication_key=key).first():
+                    continue
+                notice = Notification(
+                    user_id=user_id, notification_type="event_reminder", deduplication_key=key,
+                    title=f"Compromisso em breve: {event.title}"[:200],
+                    body=f"Início em {starts_at.astimezone(zone).strftime('%d/%m/%Y às %H:%M')}.",
+                    related_event_id=event.id,
+                )
+                db.add(notice)
+                queue_push(db, notice, devices, starts_at)
+                run.items_created += 1
 
         run.status = "completed"
         run.finished_at = utcnow()

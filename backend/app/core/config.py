@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     ics_sync_interval_minutes: int = 30
     deadline_check_interval_minutes: int = 5
     cron_secret: str = Field(default="", repr=False)
+    push_vapid_public_key: str = ""
+    push_vapid_private_key: str = Field(default="", repr=False)
+    push_vapid_subject: str = ""
 
     # Conta inicial
     admin_email: str = "estudante@uniflow.local"

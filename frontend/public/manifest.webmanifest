@@ -8,8 +8,14 @@
   "theme_color": "#211d39",
   "lang": "pt-BR",
   "related_applications": [
-    { "platform": "play", "id": "com.matheuscamacho.uniflow" },
-    { "platform": "webapp", "url": "/manifest.webmanifest" }
+    {
+      "platform": "play",
+      "id": "com.matheuscamacho.uniflow"
+    },
+    {
+      "platform": "webapp",
+      "url": "/manifest.webmanifest"
+    }
   ],
   "icons": [
     {
@@ -23,9 +29,10 @@
       "type": "image/png"
     },
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

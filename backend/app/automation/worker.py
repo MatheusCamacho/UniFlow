@@ -10,6 +10,7 @@ from app.db.session import SessionLocal, engine
 from app.integrations.google_calendar import PRIMARY_CALENDAR, sync_google_calendar
 from app.integrations.ical_sync import sync_ics_url_source
 from app.integrations.notifier import evaluate_deadlines_and_notify
+from app.integrations.web_push import deliver_pending_pushes
 from app.models.entities import CalendarConnection, CalendarSource, User
 
 logging.basicConfig(
@@ -81,6 +82,7 @@ def job_check_deadlines() -> None:
         users = db.query(User).filter(User.is_active.is_(True)).all()
         for user in users:
             run = evaluate_deadlines_and_notify(db, user.id, trigger="scheduled")
+            deliver_pending_pushes(db, user.id)
             logger.info("Deadlines check user=%s novos_alertas=%d", user.email, run.items_created)
 
     _run_with_advisory_lock(1003, "deadline_check", _execute)

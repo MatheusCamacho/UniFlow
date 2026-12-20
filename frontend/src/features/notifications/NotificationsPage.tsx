@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bell, Check, RefreshCw } from "lucide-react";
+import { AndroidPushControls } from "../../components/AndroidPushControls";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { NotificationItem, SyncRun, User } from "../../types";
 
@@ -58,6 +59,7 @@ export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNo
         </button>
       </header>
 
+      <AndroidPushControls userId={user.id} />
       {feedback && <p role="status" className={`notice ${feedback.error ? "notice-error" : ""}`}>{feedback.message}</p>}
       <div className="panel divide-y divide-line">
         {items.length === 0 ? (
@@ -78,6 +80,8 @@ export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNo
                 <p className="text-xs text-muted mt-1">{n.body}</p>
                 {n.related_task_id && <Link className="mt-2 inline-block text-xs font-semibold text-accent hover:underline"
                   to={`/tasks?task=${n.related_task_id}`} onClick={() => { if (!n.read_at) void markRead(n.id); }}>Abrir tarefa</Link>}
+                {n.related_event_id && <Link className="mt-2 inline-block text-xs font-semibold text-accent hover:underline"
+                  to={`/calendar?event=${n.related_event_id}`} onClick={() => { if (!n.read_at) void markRead(n.id); }}>Abrir na agenda</Link>}
                 <p className="text-[11px] text-muted mt-1.5">
                   {formatDateTime(n.created_at, user.timezone)}
                   {n.webhook_sent ? " · Enviado ao Webhook" : ""}

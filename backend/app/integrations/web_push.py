@@ -1,0 +1,113 @@
+import json
+import logging
+import re
+from datetime import datetime
+
+from cryptography.fernet import InvalidToken
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.security import decrypt_secret
+from app.db.base import ensure_utc, utcnow
+from app.models.entities import CalendarEvent, Notification, PushDelivery, PushDevice, Task, UserSession
+
+logger = logging.getLogger("uniflow.push")
+# Android's Chrome push service. Match the full URL and never follow redirects.
+ENDPOINT_PATTERN = r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9_:.~-]{1,1900}"
+
+
+def push_configured() -> bool:
+    settings = get_settings()
+    return bool(settings.push_vapid_public_key and settings.push_vapid_private_key and settings.push_vapid_subject)
+
+
+def devices_for_user(db: Session, user_id: str):
+    return (db.query(PushDevice).join(UserSession, UserSession.id == PushDevice.session_id)
+            .filter(UserSession.user_id == user_id, UserSession.revoked_at.is_(None)))
+
+
+def queue_push(db: Session, notice: Notification, devices: list[PushDevice], expires_at: datetime) -> None:
+    if devices:
+        db.flush()
+        db.add_all(PushDelivery(notification_id=notice.id, device_id=device.id, expires_at=expires_at) for device in devices)
+
+
+def _send(subscription: dict, notice: Notification, ttl: int) -> int:
+    import requests
+    from py_vapid import VapidException
+    from pywebpush import WebPushException, webpush
+
+    class NoRedirectSession(requests.Session):
+        def request(self, *args, **kwargs):
+            return super().request(*args, **{**kwargs, "allow_redirects": False})
+
+    if not re.fullmatch(ENDPOINT_PATTERN, subscription["endpoint"]):
+        return 410
+    settings = get_settings()
+    with NoRedirectSession() as session:
+        try:
+            reply = webpush(
+                subscription_info=subscription, vapid_private_key=settings.push_vapid_private_key,
+                vapid_claims={"sub": settings.push_vapid_subject}, timeout=4, ttl=ttl,
+                # Keep private calendar and task titles off the lock screen.
+                data=json.dumps({"id": notice.id, "kind": "event" if notice.related_event_id else "task"}),
+                requests_session=session,
+            )
+            return reply.status_code
+        except WebPushException as exc:
+            return exc.response.status_code if exc.response is not None else 503
+        except (VapidException, requests.RequestException):
+            return 503
+
+
+def deliver_pending_pushes(db: Session, user_id: str) -> None:
+    if not push_configured():
+        return
+    now = utcnow()
+    rows = (db.query(PushDelivery, PushDevice, Notification)
+            .join(PushDevice, PushDevice.id == PushDelivery.device_id)
+            .join(UserSession, UserSession.id == PushDevice.session_id)
+            .join(Notification, Notification.id == PushDelivery.notification_id)
+            .filter(UserSession.user_id == user_id, Notification.user_id == user_id)
+            .order_by(PushDelivery.expires_at)
+            .with_for_update(of=PushDelivery, skip_locked=True).limit(5).all())
+    removed_devices = set()
+    for delivery, device, notice in rows:
+        if device.id in removed_devices:
+            continue
+        ttl = int((ensure_utc(delivery.expires_at) - now).total_seconds())
+        session = db.get(UserSession, device.session_id)
+        if ttl <= 0 or notice.read_at or not session or session.revoked_at:
+            db.delete(delivery)
+            continue
+        item = db.get(Task, notice.related_task_id) if notice.related_task_id else db.get(CalendarEvent, notice.related_event_id)
+        if not item or item.deleted_at or (isinstance(item, Task) and item.status == "completed"):
+            db.delete(delivery)
+            continue
+        expected_time = item.due_at if isinstance(item, Task) else item.start_at
+        if ensure_utc(expected_time) != ensure_utc(delivery.expires_at):
+            db.delete(delivery)
+            continue
+        try:
+            subscription = json.loads(decrypt_secret(device.subscription_encrypted))
+        except (ValueError, InvalidToken):
+            logger.warning("Não foi possível ler uma inscrição de notificação.")
+            delivery.attempts += 1
+            if delivery.attempts >= 3:
+                db.delete(delivery)
+            continue
+        try:
+            code = _send(subscription, notice, ttl)
+        except (ValueError, KeyError):
+            logger.warning("Não foi possível preparar um lembrete para envio.")
+            code = 503
+        if code in (404, 410):
+            removed_devices.add(device.id)
+            db.delete(device)
+        elif 200 <= code < 300 or delivery.attempts >= 2 or (400 <= code < 500 and code != 429):
+            if not 200 <= code < 300:
+                logger.warning("O serviço de push recusou um lembrete (HTTP %s).", code)
+            db.delete(delivery)
+        else:
+            delivery.attempts += 1
+    db.commit()
