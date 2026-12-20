@@ -1,7 +1,10 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { rememberAndroidLaunch } from "./lib/androidLaunch";
 import "./styles/index.css";
+
+rememberAndroidLaunch();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
