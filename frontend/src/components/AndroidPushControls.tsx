@@ -9,11 +9,12 @@ function applicationKey(value: string) {
 
 export function AndroidPushControls({ userId, onTestSent }: { userId: string; onTestSent: () => void }) {
   const { android, fromApk, nativeLaunch, intent } = androidLaunch();
-  const supported = nativeLaunch && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const supported = (android || fromApk) && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [setupError, setSetupError] = useState("");
 
   useEffect(() => {
     if (!supported) return;
@@ -21,7 +22,11 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
 
     async function load() {
       const config = await apiFetch<{ public_key: string | null }>("/notifications/push/config", { signal: request.signal });
-      if (!config.public_key || request.signal.aborted) return;
+      if (request.signal.aborted) return;
+      if (!config.public_key) {
+        setSetupError("O envio de notificações está indisponível agora.");
+        return;
+      }
       setPublicKey(config.public_key);
       const registration = await navigator.serviceWorker.getRegistration();
       const subscription = await registration?.pushManager.getSubscription();
@@ -32,7 +37,9 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
       if (!request.signal.aborted) setEnabled(status.enabled);
     }
 
-    void load().catch(() => {});
+    void load().catch(() => {
+      if (!request.signal.aborted) setSetupError("Não foi possível carregar os lembretes. Reabra o UniFlow para tentar novamente.");
+    });
     return () => request.abort();
   }, [supported, userId]);
 
@@ -108,29 +115,28 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
     }
   }
 
-  if (!supported) {
-    if (!android && !fromApk) return null;
-    return <section className="panel space-y-3 p-4">
-      <h2 className="section-heading">Lembretes no Android</h2>
-      <p className="text-sm text-muted">{fromApk
-        ? "O Android abriu o UniFlow no modo navegador. Para os avisos ficarem no app, permita que o UniFlow abra links compatíveis nas configurações do Android. Use um navegador com suporte a notificações do app, como o Chrome atualizado."
-        : "Abra o UniFlow pelo ícone do APK para ativar os lembretes do app."}</p>
-      {!fromApk && <a className="button" href={intent}>Abrir o UniFlow instalado</a>}
-    </section>;
-  }
-  if (!publicKey) return null;
+  if (!android && !fromApk) return null;
   return <section className="panel space-y-3 p-4">
     <h2 className="section-heading">Lembretes no Android</h2>
-    <p className="text-sm text-muted">Receba lembretes de tarefas e de compromissos com horário mesmo com o UniFlow fechado.</p>
-    <div className="flex flex-wrap gap-2">
-      <button type="button" className="button" disabled={busy} onClick={() => configure(enabled ? "disable" : "enable")}>
-        {enabled ? "Desativar neste aparelho" : "Ativar neste aparelho"}
-      </button>
-      {enabled && <>
-        <button type="button" className="button" disabled={busy} onClick={sendTest}>Enviar teste agora</button>
-        <button type="button" className="button" disabled={busy} onClick={() => configure("reconnect")}>Refazer inscrição</button>
-      </>}
-    </div>
-    {feedback && <p role="status" className="text-sm text-muted">{feedback}</p>}
+    {!supported ? <p className="text-sm text-muted">Este navegador não oferece suporte ao envio de notificações do UniFlow.</p>
+      : setupError ? <p className="text-sm text-muted" role="status">{setupError}</p>
+      : !publicKey ? <p className="text-sm text-muted" role="status">Carregando lembretes…</p>
+      : <p className="text-sm text-muted">Receba lembretes de tarefas e de compromissos com horário mesmo com o UniFlow fechado.</p>}
+    {!nativeLaunch && <div className="space-y-2 text-sm text-muted">
+      <p>O Android pode mostrar estes avisos com o nome do navegador. Para testar pelo APK, abra pelo ícone instalado.</p>
+      {!fromApk && <a className="button" href={intent}>Abrir o UniFlow instalado</a>}
+    </div>}
+    {supported && publicKey && <>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="button" disabled={busy} onClick={() => configure(enabled ? "disable" : "enable")}>
+          {enabled ? "Desativar neste aparelho" : "Ativar neste aparelho"}
+        </button>
+        {enabled && <>
+          <button type="button" className="button" disabled={busy} onClick={sendTest}>Enviar teste agora</button>
+          <button type="button" className="button" disabled={busy} onClick={() => configure("reconnect")}>Refazer inscrição</button>
+        </>}
+      </div>
+      {feedback && <p role="status" className="text-sm text-muted">{feedback}</p>}
+    </>}
   </section>;
 }
