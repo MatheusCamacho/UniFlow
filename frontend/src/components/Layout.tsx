@@ -17,11 +17,18 @@ const extraItems = [
   { to: "/account", label: "Minha conta", icon: UserRound },
 ];
 
-function NavigationLinks({ items }: { items: typeof mainItems }) {
+function UnreadDot() {
+  return <span aria-hidden="true" className="absolute -right-1.5 -top-1 h-2 w-2 rounded-full bg-red-500" />;
+}
+
+function NavigationLinks({ items, hasUnread }: { items: typeof mainItems; hasUnread?: boolean }) {
   return items.map(({ to, label, icon: Icon }) => (
     <NavLink key={to} to={to} end={to === "/"} className="nav-link">
-      <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
-      <span>{label}</span>
+      <span className="relative shrink-0">
+        <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
+        {to === "/notifications" && hasUnread && <UnreadDot />}
+      </span>
+      <span>{label}{to === "/notifications" && hasUnread && <span className="sr-only">, com avisos não lidos</span>}</span>
     </NavLink>
   ));
 }
@@ -30,7 +37,7 @@ function Brand() {
   return <span className="brand"><span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>UniFlow</span>;
 }
 
-export function Layout({ user, onLogout, children }: { user: User; onLogout: () => void; children: ReactNode }) {
+export function Layout({ user, onLogout, hasUnread, children }: { user: User; onLogout: () => void; hasUnread: boolean; children: ReactNode }) {
   const { pathname } = useLocation();
   const [expandedPath, setExpandedPath] = useState<string | null>(null);
   const expanded = expandedPath === pathname;
@@ -61,7 +68,7 @@ export function Layout({ user, onLogout, children }: { user: User; onLogout: () 
         <nav aria-label="Menu principal" className="sidebar-nav">
           <NavigationLinks items={mainItems} />
           <div className="nav-divider" />
-          <NavigationLinks items={extraItems} />
+          <NavigationLinks items={extraItems} hasUnread={hasUnread} />
         </nav>
         <div className="sidebar-account">
           <span className="avatar" aria-hidden="true">{initials}</span>
@@ -83,7 +90,7 @@ export function Layout({ user, onLogout, children }: { user: User; onLogout: () 
       <div className="mobile-dock md:hidden">
         {expanded && (
           <div id="mobile-extra" className="mobile-extra">
-            <nav aria-label="Mais opções" onClick={() => setExpandedPath(null)}><NavigationLinks items={extraItems} /></nav>
+            <nav aria-label="Mais opções" onClick={() => setExpandedPath(null)}><NavigationLinks items={extraItems} hasUnread={hasUnread} /></nav>
             <button type="button" className="nav-link w-full" onClick={onLogout}><LogOut size={19} /> Sair da conta</button>
           </div>
         )}
@@ -92,7 +99,11 @@ export function Layout({ user, onLogout, children }: { user: User; onLogout: () 
           <button type="button" id="mobile-more" className={`nav-link ${extraActive || expanded ? "active" : ""}`}
             aria-expanded={expanded} aria-controls={expanded ? "mobile-extra" : undefined}
             onClick={() => setExpandedPath(expanded ? null : pathname)}>
-            {expanded ? <X size={19} /> : <Ellipsis size={19} />}<span>Mais</span>
+            <span className="relative">
+              {expanded ? <X size={19} aria-hidden="true" /> : <Ellipsis size={19} aria-hidden="true" />}
+              {hasUnread && <UnreadDot />}
+            </span>
+            <span>Mais{hasUnread && <span className="sr-only">, com avisos não lidos</span>}</span>
           </button>
         </nav>
       </div>

@@ -4,7 +4,7 @@ import { Bell, Check, RefreshCw } from "lucide-react";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { NotificationItem, SyncRun, User } from "../../types";
 
-export function NotificationsPage({ user }: { user: User }) {
+export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNoticesChanged: () => void }) {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
@@ -22,6 +22,7 @@ export function NotificationsPage({ user }: { user: User }) {
     setFeedback(null);
     try {
       const run = await apiFetch<SyncRun>("/integrations/deadlines/check", { method: "POST" });
+      onNoticesChanged();
       await load();
       setFeedback({ message: run.error_summary || "Prazos verificados.", error: !!run.error_summary });
     } catch (err) {
@@ -34,6 +35,7 @@ export function NotificationsPage({ user }: { user: User }) {
   async function markRead(id: string) {
     try {
       await apiFetch(`/notifications/${id}/read`, { method: "PATCH" });
+      onNoticesChanged();
       await load();
     } catch (err) {
       setFeedback({ message: err instanceof Error ? err.message : "Não foi possível marcar o aviso como lido.", error: true });

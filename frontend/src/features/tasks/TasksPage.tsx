@@ -158,7 +158,7 @@ export function TasksPage({ user }: { user: User }) {
 
   return (
     <div className="space-y-5">
-      <header className="page-header"><h1 className="page-heading">Tarefas</h1><Link className="button" to="/history?view=trash">Lixeira</Link></header>
+      <header className="page-header"><h1 className="page-heading">Tarefas</h1><Link className="button" to="/history?view=trash"><Trash2 size={16} aria-hidden="true" />Lixeira</Link></header>
       {error && <p role="alert" className="notice notice-error">{error}</p>}
       {notice && <div role="status" className="notice flex flex-wrap items-center gap-3">{notice}
         {undo && <button type="button" disabled={saving} className="font-bold underline" onClick={() =>

@@ -13,12 +13,14 @@ import { PrivacyPage } from "./features/settings/PrivacyPage";
 import { SubjectsPage } from "./features/subjects/SubjectsPage";
 import { TasksPage } from "./features/tasks/TasksPage";
 import { apiFetch, setCsrfToken } from "./lib/api";
+import { useUnreadNotifications } from "./lib/useUnreadNotifications";
 import { useAndroidRelease } from "./lib/androidRelease";
 import { User } from "./types";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const { hasUnread, refreshUnread } = useUnreadNotifications(user?.id);
   const { androidDownload, androidUpdate } = useAndroidRelease();
 
   useEffect(() => {
@@ -53,15 +55,15 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <Layout user={user} onLogout={handleLogout}>
+      <Layout user={user} onLogout={handleLogout} hasUnread={hasUnread}>
         <AndroidUpdateNotice release={androidUpdate} />
         <Routes>
-          <Route path="/" element={<DashboardPage user={user} />} />
+          <Route path="/" element={<DashboardPage user={user} onNoticesChanged={refreshUnread} />} />
           <Route path="/tasks" element={<TasksPage key={user.id} user={user} />} />
           <Route path="/calendar" element={<CalendarPage key={user.id} user={user} />} />
           <Route path="/history" element={<HistoryPage user={user} />} />
           <Route path="/subjects" element={<SubjectsPage />} />
-          <Route path="/notifications" element={<NotificationsPage user={user} />} />
+          <Route path="/notifications" element={<NotificationsPage user={user} onNoticesChanged={refreshUnread} />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
           <Route path="/account" element={<AccountPage user={user} androidDownload={androidDownload} onSaved={setUser} onDeleted={() => {
             setCsrfToken("");

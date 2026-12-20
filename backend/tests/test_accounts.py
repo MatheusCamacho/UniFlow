@@ -211,3 +211,43 @@ async def test_activity_and_exports_are_private_and_support_restoration(account_
     assert (await first.post(f"/api/v1/tasks/{task_id}/restore", headers=csrf)).status_code == 200
     todos = Calendar.from_ical((await first.get("/api/v1/history/export/ics")).content).walk("VTODO")
     assert len(todos) == 1 and str(todos[0]["summary"]) == "Revisão"
+
+
+@pytest.mark.anyio
+async def test_short_registration_password_message_is_localized(account_clients):
+    first, _, _ = account_clients
+    result = await first.post("/api/v1/auth/register", json={
+        "email": "short-password@example.com", "display_name": "Conta teste", "password": "curta",
+    })
+    assert result.status_code == 422
+    assert "Use pelo menos 12 caracteres na senha." in result.json()["detail"][0]["msg"]
+
+
+@pytest.mark.anyio
+async def test_unread_indicator_is_account_scoped_and_survives_notice_limit(account_clients):
+    from datetime import timedelta
+    from app.db.base import utcnow
+    from app.models.entities import Notification
+
+    first, second, engine = account_clients
+    registration = (await create_account(first, "notice-owner@example.com")).json()
+    await create_account(second, "other-notices@example.com")
+    csrf = {"X-CSRF-Token": registration["csrf_token"]}
+    with Session(engine) as db:
+        ago = utcnow() - timedelta(days=2)
+        unread = Notification(user_id=registration["user"]["id"], notification_type="task_overdue",
+                              title="Aviso por ler", body="Prazo", deduplication_key="test-unread", created_at=ago)
+        db.add(unread)
+        db.add_all([
+            Notification(user_id=unread.user_id, notification_type="task_overdue", title="Já lido",
+                         body="Prazo", deduplication_key=f"test-read-{index}", read_at=utcnow())
+            for index in range(50)
+        ])
+        db.commit()
+        unread_id = unread.id
+
+    assert (await first.get("/api/v1/notifications/unread")).json() == {"unread": True}
+    assert (await second.get("/api/v1/notifications/unread")).json() == {"unread": False}
+    assert (await first.get("/api/v1/notifications")).json()[0]["id"] == unread_id
+    assert (await first.patch(f"/api/v1/notifications/{unread_id}/read", headers=csrf)).status_code == 200
+    assert (await first.get("/api/v1/notifications/unread")).json() == {"unread": False}

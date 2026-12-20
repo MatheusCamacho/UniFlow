@@ -5,6 +5,9 @@ import { API_URL, apiFetch, setCsrfToken } from "../../lib/api";
 import type { AndroidRelease } from "../../lib/androidRelease";
 import { User } from "../../types";
 
+const minimumPasswordLength = 12;
+const shortPasswordMessage = "Use pelo menos 12 caracteres na senha.";
+
 const googleErrors = new Map([
   ["denied", "O acesso com Google foi cancelado ou recusado."],
   ["expired", "A tentativa de entrar com Google expirou. Tente novamente."],
@@ -36,6 +39,10 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (registering && Array.from(password).length < minimumPasswordLength) {
+      setError(shortPasswordMessage);
+      return;
+    }
     setError("");
     setLoading(true);
     try {
@@ -83,10 +90,16 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
           </label>
           <label className="block text-sm font-semibold">
             Senha
-            <input type="password" autoComplete={registering ? "new-password" : "current-password"} required
-              minLength={registering ? 12 : undefined} maxLength={128} value={password}
-              onChange={(e) => setPassword(e.target.value)} className="field mt-1.5" />
-            {registering && <span className="mt-1 block text-xs font-normal text-muted">Use pelo menos 12 caracteres.</span>}
+            <input key={registering ? "new-password" : "current-password"} type="password" autoComplete={registering ? "new-password" : "current-password"} required
+              minLength={registering ? minimumPasswordLength : undefined} maxLength={128} value={password}
+              aria-describedby={registering ? "signup-password-hint" : undefined}
+              onInvalid={(e) => e.currentTarget.setCustomValidity(e.currentTarget.validity.valueMissing ? "Informe sua senha." : shortPasswordMessage)}
+              onChange={(e) => {
+                e.currentTarget.setCustomValidity("");
+                setPassword(e.target.value);
+                if (error === shortPasswordMessage) setError("");
+              }} className="field mt-1.5" />
+            {registering && <span id="signup-password-hint" className="mt-1 block text-xs font-normal text-muted">{shortPasswordMessage}</span>}
           </label>
           <button type="submit" disabled={loading} className="button button-primary w-full">
             {loading ? "Aguarde…" : registering ? "Criar conta" : "Entrar"}

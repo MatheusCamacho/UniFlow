@@ -47,6 +47,13 @@ class RegisterRequest(AccountSettings):
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=12, max_length=128)
 
+    @field_validator("password", mode="before")
+    @classmethod
+    def validate_password_length(cls, value):
+        if isinstance(value, str) and len(value) < 12:
+            raise ValueError("Use pelo menos 12 caracteres na senha.")
+        return value
+
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str) -> str:

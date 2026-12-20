@@ -23,7 +23,7 @@ function TaskList({ tasks, zone, empty }: { tasks: Task[]; zone: string; empty: 
   </ul>;
 }
 
-export function DashboardPage({ user }: { user: User }) {
+export function DashboardPage({ user, onNoticesChanged }: { user: User; onNoticesChanged: () => void }) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -39,7 +39,10 @@ export function DashboardPage({ user }: { user: User }) {
     setNotice("");
     try {
       const [deadlines, calendar] = await Promise.all([
-        apiFetch<SyncRun>("/integrations/deadlines/check", { method: "POST" }),
+        apiFetch<SyncRun>("/integrations/deadlines/check", { method: "POST" }).then((run) => {
+          onNoticesChanged();
+          return run;
+        }),
         data?.google_status.connection_status === "connected"
           ? apiFetch<SyncRun>("/integrations/google/sync", { method: "POST" })
           : Promise.resolve(null),

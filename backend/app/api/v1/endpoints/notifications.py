@@ -15,10 +15,20 @@ def list_notifications(user: User = Depends(get_current_user), db: Session = Dep
     return (
         db.query(Notification)
         .filter(Notification.user_id == user.id)
-        .order_by(Notification.created_at.desc())
+        .order_by(Notification.read_at.is_not(None), Notification.created_at.desc())
         .limit(50)
         .all()
     )
+
+
+@router.get("/unread")
+def has_unread_notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict[str, bool]:
+    unread = (
+        db.query(Notification.id)
+        .filter(Notification.user_id == user.id, Notification.read_at.is_(None))
+        .first()
+    )
+    return {"unread": unread is not None}
 
 
 @router.patch("/{notification_id}/read", response_model=NotificationOut)

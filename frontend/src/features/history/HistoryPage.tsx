@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, RotateCcw } from "lucide-react";
+import { Download, RotateCcw, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { API_URL, apiFetch, formatDateTime } from "../../lib/api";
 import { instant, matches, subjectLabel, wallTime } from "../../lib/planning";
@@ -122,10 +122,10 @@ export function HistoryPage({ user }: { user: User }) {
     </header>
     <p className="text-sm text-muted">JSON e CSV incluem itens arquivados e excluídos. O arquivo ICS inclui a agenda e as tarefas atuais.</p>
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="choice" aria-pressed={view === "activity"} onClick={() => setParams({})}>Atividade</button>
-      <button type="button" className="choice" aria-pressed={view === "trash"} onClick={() => { setKind(""); setParams({ view: "trash" }); }}>Lixeira</button>
-      <Link to="/calendar?view=week" className="choice">Agenda semanal</Link>
-      <Link to="/tasks?status=completed" className="choice">Tarefas concluídas</Link>
+      <button type="button" className="choice inline-flex items-center justify-center gap-2 px-3" aria-pressed={view === "activity"} onClick={() => setParams({})}>Atividade</button>
+      <button type="button" className="choice inline-flex items-center justify-center gap-2 px-3" aria-pressed={view === "trash"} onClick={() => { setKind(""); setParams({ view: "trash" }); }}><Trash2 size={16} aria-hidden="true" />Lixeira</button>
+      <Link to="/calendar?view=week" className="choice inline-flex items-center justify-center gap-2 px-3">Agenda semanal</Link>
+      <Link to="/tasks?status=completed" className="choice inline-flex items-center justify-center gap-2 px-3">Tarefas concluídas</Link>
     </div>
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
       <label className="form-label">Busca<input type="search" className="field" maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
