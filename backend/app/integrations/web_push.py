@@ -64,17 +64,19 @@ def _send(subscription: dict, notice: Notification, ttl: int) -> int:
             return 503
 
 
-def deliver_pending_pushes(db: Session, user_id: str) -> None:
+def deliver_pending_pushes(db: Session, user_id: str, notification_id: str | None = None) -> bool:
     if not push_configured():
-        return
+        return False
     now = utcnow()
-    rows = (db.query(PushDelivery, PushDevice, Notification)
+    query = (db.query(PushDelivery, PushDevice, Notification)
             .join(PushDevice, PushDevice.id == PushDelivery.device_id)
             .join(UserSession, UserSession.id == PushDevice.session_id)
             .join(Notification, Notification.id == PushDelivery.notification_id)
-            .filter(UserSession.user_id == user_id, Notification.user_id == user_id)
-            .order_by(PushDelivery.expires_at)
-            .with_for_update(of=PushDelivery, skip_locked=True).limit(5).all())
+            .filter(UserSession.user_id == user_id, Notification.user_id == user_id))
+    if notification_id:
+        query = query.filter(Notification.id == notification_id)
+    rows = query.order_by(PushDelivery.expires_at).with_for_update(of=PushDelivery, skip_locked=True).limit(5).all()
+    accepted = False
     removed_devices = set()
     for delivery, device, notice in rows:
         if device.id in removed_devices:
@@ -107,6 +109,8 @@ def deliver_pending_pushes(db: Session, user_id: str) -> None:
         except (ValueError, KeyError):
             logger.warning("Não foi possível preparar um lembrete para envio.")
             code = 503
+        if 200 <= code < 300:
+            accepted = True
         if code in (404, 410):
             removed_devices.add(device.id)
             db.delete(device)
@@ -119,3 +123,4 @@ def deliver_pending_pushes(db: Session, user_id: str) -> None:
         else:
             delivery.attempts += 1
     db.commit()
+    return accepted

@@ -1,4 +1,5 @@
 import base64
+from datetime import timedelta
 import json
 import re
 from hashlib import sha256
@@ -13,9 +14,10 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_session
 from app.core.config import get_settings
 from app.core.security import encrypt_secret
+from app.db.base import new_uuid, utcnow
 from app.db.session import get_db
-from app.integrations.web_push import ENDPOINT_PATTERN, push_configured
-from app.models.entities import PushDevice, UserSession
+from app.integrations.web_push import ENDPOINT_PATTERN, deliver_pending_pushes, push_configured, queue_push
+from app.models.entities import Notification, PushDevice, User, UserSession
 
 router = APIRouter(prefix="/notifications/push", tags=["Notificações"])
 
@@ -78,3 +80,37 @@ def register(payload: Subscription, session: UserSession = Depends(get_current_s
 def unregister(payload: Endpoint, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
     db.query(PushDevice).filter_by(session_id=session.id, endpoint_hash=sha256(payload.endpoint.encode()).hexdigest()).delete()
     db.commit()
+
+
+@router.post("/test")
+def test_push(payload: Endpoint, session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    if not session.user.is_active:
+        raise HTTPException(403, "Usuário inativo.")
+    if not push_configured():
+        raise HTTPException(503, "O envio de notificações está indisponível.")
+    endpoint_hash = sha256(payload.endpoint.encode()).hexdigest()
+    db.query(User.id).filter_by(id=session.user_id).with_for_update().one()
+    device = db.query(PushDevice).filter_by(session_id=session.id, endpoint_hash=endpoint_hash).first()
+    if not device:
+        raise HTTPException(409, "Ative os lembretes neste aparelho antes de enviar um teste.")
+    now = utcnow()
+    recent = db.query(Notification.id).filter(
+        Notification.user_id == session.user_id, Notification.notification_type == "android_test",
+        Notification.created_at > now - timedelta(seconds=45),
+    ).first()
+    if recent:
+        raise HTTPException(429, "Aguarde 45 segundos entre os testes.")
+    notice = Notification(
+        id=new_uuid(), user_id=session.user_id, notification_type="android_test", title="Teste",
+        body="Teste de notificação do UniFlow.", deduplication_key=f"android-test:{new_uuid()}",
+    )
+    db.add(notice)
+    queue_push(db, notice, [device], now + timedelta(minutes=5))
+    db.flush()
+    accepted = deliver_pending_pushes(db, session.user_id, notice.id)
+    if not accepted:
+        expired = db.query(PushDevice.id).filter_by(session_id=session.id, endpoint_hash=endpoint_hash).first() is None
+        if expired:
+            return {"accepted": False, "reason": "expired"}
+        raise HTTPException(502, "O serviço de notificações ainda não aceitou este teste. Tente novamente em instantes.")
+    return {"accepted": True}

@@ -11,7 +11,7 @@ function applicationKey(value: string) {
   return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
 }
 
-export function AndroidPushControls({ userId }: { userId: string }) {
+export function AndroidPushControls({ userId, onTestSent }: { userId: string; onTestSent: () => void }) {
   const supported = isAndroidApp() && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -79,13 +79,48 @@ export function AndroidPushControls({ userId }: { userId: string }) {
     }
   }
 
+  async function sendTest() {
+    setBusy(true);
+    setFeedback("");
+    try {
+      if (Notification.permission !== "granted") {
+        throw new Error("As notificações estão bloqueadas neste aparelho. Confira a permissão do UniFlow nas configurações do Android.");
+      }
+      const registration = await navigator.serviceWorker.getRegistration();
+      await registration?.update().catch(() => {});
+      const subscription = await registration?.pushManager.getSubscription();
+      if (!subscription) {
+        setEnabled(false);
+        throw new Error("Ative os lembretes neste aparelho antes de enviar um teste.");
+      }
+      const result = await apiFetch<{ accepted: boolean; reason?: string }>("/notifications/push/test", {
+        method: "POST", body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+      if (result.reason === "expired") {
+        await subscription.unsubscribe();
+        setEnabled(false);
+        setFeedback("A inscrição expirou. Ative os lembretes neste aparelho novamente.");
+      } else if (result.accepted) {
+        onTestSent();
+        setFeedback("O serviço de envio aceitou o teste. Confira a central de notificações do Android.");
+      }
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Não foi possível enviar o teste.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!supported || !publicKey) return null;
   return <section className="panel space-y-3 p-4">
     <h2 className="section-heading">Lembretes no Android</h2>
     <p className="text-sm text-muted">Receba lembretes de tarefas e de compromissos com horário mesmo com o UniFlow fechado.</p>
-    <button type="button" className="button" disabled={busy} onClick={toggle}>
-      {enabled ? "Desativar neste aparelho" : "Ativar neste aparelho"}
-    </button>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="button" disabled={busy} onClick={toggle}>
+        {enabled ? "Desativar neste aparelho" : "Ativar neste aparelho"}
+      </button>
+      {enabled && <button type="button" className="button" disabled={busy} onClick={sendTest}>Enviar teste agora</button>}
+    </div>
     {feedback && <p role="status" className="text-sm text-muted">{feedback}</p>}
   </section>;
 }

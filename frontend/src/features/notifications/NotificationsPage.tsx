@@ -59,7 +59,10 @@ export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNo
         </button>
       </header>
 
-      <AndroidPushControls userId={user.id} />
+      <AndroidPushControls userId={user.id} onTestSent={() => {
+        onNoticesChanged();
+        void load().catch(() => {});
+      }} />
       {feedback && <p role="status" className={`notice ${feedback.error ? "notice-error" : ""}`}>{feedback.message}</p>}
       <div className="panel divide-y divide-line">
         {items.length === 0 ? (

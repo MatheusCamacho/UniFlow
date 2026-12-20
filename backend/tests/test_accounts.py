@@ -307,6 +307,13 @@ async def test_android_push_opt_in_event_reminder_and_logout(account_clients, mo
         assert sent == [endpoint]
         assert db.query(PushDelivery).count() == 0
 
+    test_path = "/api/v1/notifications/push/test"
+    assert (await second.post(test_path, json={"endpoint": endpoint}, headers=other_csrf)).status_code == 409
+    result = await first.post(test_path, json={"endpoint": endpoint}, headers=csrf)
+    assert result.json() == {"accepted": True}
+    assert sent == [endpoint, endpoint]
+    assert (await first.post(test_path, json={"endpoint": endpoint}, headers=csrf)).status_code == 429
+
     assert (await first.post("/api/v1/auth/logout", headers=csrf)).status_code == 204
     with Session(engine) as db:
         assert web_push.devices_for_user(db, owner["user"]["id"]).count() == 0
