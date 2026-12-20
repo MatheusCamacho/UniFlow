@@ -11,6 +11,7 @@ function applicationKey(value: string) {
 export function AndroidPushControls({ userId, onTestSent }: { userId: string; onTestSent: () => void }) {
   const { android, fromApk, nativeLaunch, intent } = androidLaunch();
   const supported = (android || fromApk) && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [preferNative, setPreferNative] = useState(false);
   const [nativePush, setNativePush] = useState<NativePushStatus | null>(null);
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -26,7 +27,7 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
       const status = await apiFetch<NativePushStatus>("/notifications/push/native/status", { signal: request.signal });
       if (request.signal.aborted) return;
       setNativePush(status);
-      if (status.available || !supported) return;
+      if (!supported || (status.available && (status.enabled || fromApk))) return;
       const config = await apiFetch<{ public_key: string | null }>("/notifications/push/config", { signal: request.signal });
       if (request.signal.aborted) return;
       if (!config.public_key) {
@@ -122,7 +123,7 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
   }
 
   if (!android && !fromApk) return null;
-  if (nativePush?.available) return <AndroidNativePushControls key={userId} initialEnabled={nativePush.enabled} onTestSent={onTestSent} />;
+  if (nativePush?.available && (nativePush.enabled || fromApk || preferNative || !supported)) return <AndroidNativePushControls key={userId} initialEnabled={nativePush.enabled} onTestSent={onTestSent} />;
   return <section className="panel space-y-3 p-4">
     <h2 className="section-heading">Lembretes no Android</h2>
     {!supported ? <p className="text-sm text-muted">Este navegador não oferece suporte ao envio de notificações do UniFlow.</p>
@@ -133,6 +134,7 @@ export function AndroidPushControls({ userId, onTestSent }: { userId: string; on
       <p>O Android pode mostrar estes avisos com o nome do navegador. Para testar pelo APK, abra pelo ícone instalado.</p>
       {!fromApk && <a className="button" href={intent}>Abrir o UniFlow instalado</a>}
     </div>}
+    {nativePush?.available && <button type="button" className="button" onClick={() => setPreferNative(true)}>Configurar notificações do aplicativo</button>}
     {supported && publicKey && <>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="button" disabled={busy} onClick={() => configure(enabled ? "disable" : "enable")}>

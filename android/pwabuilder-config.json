@@ -1,7 +1,7 @@
 {
   "packageId": "com.matheuscamacho.uniflow",
-  "appVersion": "1.2.0",
-  "appVersionCode": 3,
+  "appVersion": "1.3.0",
+  "appVersionCode": 4,
   "name": "UniFlow",
   "launcherName": "UniFlow",
   "host": "https://uniflow-brown.vercel.app",
@@ -10,13 +10,13 @@
   "iconUrl": "https://uniflow-brown.vercel.app/icon-512.png",
   "maskableIconUrl": "https://uniflow-brown.vercel.app/icon-maskable-512.png",
   "monochromeIconUrl": "https://uniflow-brown.vercel.app/notification-badge.png",
-  "enableNotifications": true,
+  "enableNotifications": false,
   "enableSiteSettingsShortcut": true,
   "display": "standalone",
   "orientation": "default",
   "fallbackType": "customtabs",
   "signingMode": "none",
-  "includeSourceCode": false,
+  "includeSourceCode": true,
   "backgroundColor": "#f5f5fa",
   "themeColor": "#211d39",
   "themeColorDark": "#211d39",
@@ -28,7 +28,11 @@
   "additionalTrustedOrigins": [],
   "shortcuts": [],
   "features": {
-    "locationDelegation": { "enabled": false },
-    "playBilling": { "enabled": false }
+    "locationDelegation": {
+      "enabled": false
+    },
+    "playBilling": {
+      "enabled": false
+    }
   }
 }

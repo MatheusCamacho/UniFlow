@@ -91,6 +91,7 @@ export function useAndroidRelease() {
   }, []);
 
   return {
+    latestAndroidRelease: release,
     androidDownload: installed === false ? release : null,
     androidUpdate: release && isNewer(release.version, installedVersion) ? release : null,
   };

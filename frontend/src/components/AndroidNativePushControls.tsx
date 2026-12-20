@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
+import { useAndroidRelease } from "../lib/androidRelease";
+import { AndroidDownload } from "./AndroidDownload";
 
 const nativePushPath = "/notifications/push/native";
 
@@ -9,6 +11,7 @@ export function AndroidNativePushControls({ initialEnabled, onTestSent }: {
   initialEnabled: boolean;
   onTestSent: () => void;
 }) {
+  const { latestAndroidRelease } = useAndroidRelease();
   const [enabled, setEnabled] = useState(initialEnabled);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,6 +77,7 @@ export function AndroidNativePushControls({ initialEnabled, onTestSent }: {
       {enabled ? "Este aparelho está vinculado para receber notificações do UniFlow."
         : "Com a versão mais recente do APK instalada, vincule este aparelho para receber notificações do UniFlow."}
     </p>
+    {!enabled && <AndroidDownload release={latestAndroidRelease} />}
     <div className="flex flex-wrap gap-2">
       {enabled ? <>
         <button type="button" className="button" disabled={busy} onClick={() => configure("test")}>Enviar teste agora</button>
