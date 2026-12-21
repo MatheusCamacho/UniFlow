@@ -538,3 +538,79 @@ async def test_existing_google_account_has_verified_email_without_local_password
     csrf = {"X-CSRF-Token": account["csrf_token"]}
     assert (await first.post(base + "/verify", headers=csrf)).status_code == 409
     assert (await first.post(base + "/unlock", json={"password": "uma-senha-forte-de-teste"}, headers=csrf)).status_code == 409
+
+
+@pytest.mark.anyio
+async def test_password_recovery_is_private_single_use_and_revokes_sessions(account_clients, monkeypatch):
+    from app.models.entities import User
+    from app.db.base import utcnow
+
+    first, other, engine = account_clients
+    email = "password-recovery@example.com"
+    old_password = "uma-senha-forte-de-teste"
+    new_password = "uma-nova-senha-forte"
+    account = (await create_account(first, email)).json()
+    await other.post("/api/v1/auth/login", json={"email": email, "password": old_password})
+    monkeypatch.setattr(auth, "SessionLocal", lambda: Session(engine))
+    monkeypatch.setattr(auth, "account_mail_available", lambda: True)
+    sent = []
+    monkeypatch.setattr(auth, "send_account_email", lambda *message: sent.append(message))
+
+    base = "/api/v1/auth/password"
+    missing = await first.post(base + "/forgot", json={"email": "unknown@example.com"})
+    unverified = await first.post(base + "/forgot", json={"email": email})
+    assert missing.status_code == unverified.status_code == 202
+    assert missing.json() == unverified.json()
+    assert sent == []
+
+    with Session(engine) as db:
+        db.get(User, account["user"]["id"]).email_verified_at = utcnow()
+        db.commit()
+    valid = await first.post(base + "/forgot", json={"email": email})
+    assert valid.json() == missing.json()
+    assert sent[0][0] == email
+    token = sent[0][2].split("#recuperar-senha=", 1)[1].split()[0]
+    await first.post(base + "/forgot", json={"email": email})
+    assert len(sent) == 1
+
+    reset = {"token": token, "password": new_password}
+    assert (await first.post(base + "/reset", json=reset)).status_code == 204
+    assert (await first.post(base + "/reset", json=reset)).status_code == 400
+    assert (await other.get("/api/v1/auth/me")).status_code == 401
+    assert (await first.post("/api/v1/auth/login", json={"email": email, "password": old_password})).status_code == 401
+    assert (await first.post("/api/v1/auth/login", json={"email": email, "password": new_password})).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_apple_web_push_registration_and_test_delivery(account_clients, monkeypatch):
+    from base64 import urlsafe_b64encode
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization
+    from app.core.config import get_settings
+    from app.integrations import web_push
+
+    first, _, _ = account_clients
+    owner = (await create_account(first, "apple-notices@example.com")).json()
+    headers = {"X-CSRF-Token": owner["csrf_token"]}
+    settings = get_settings()
+    monkeypatch.setattr(settings, "push_vapid_public_key", "configured")
+    monkeypatch.setattr(settings, "push_vapid_private_key", "configured")
+    monkeypatch.setattr(settings, "push_vapid_subject", "mailto:push@example.com")
+
+    public = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint,
+    )
+    endpoint = "https://web.push.apple.com/SafariSubscription_123"
+    subscription = {"endpoint": endpoint, "keys": {
+        "p256dh": urlsafe_b64encode(public).decode().rstrip("="),
+        "auth": urlsafe_b64encode(b"0" * 16).decode().rstrip("="),
+    }}
+    base = "/api/v1/notifications/push"
+    rejected = {**subscription, "endpoint": "https://example.com/SafariSubscription_123"}
+    assert (await first.put(base, json=rejected, headers=headers)).status_code == 422
+    assert (await first.put(base, json=subscription, headers=headers)).status_code == 204
+    sent = []
+    monkeypatch.setattr(web_push, "_send", lambda payload, *_: sent.append(payload["endpoint"]) or 201)
+    assert (await first.post(base + "/test", json={"endpoint": endpoint}, headers=headers)).json() == {"accepted": True}
+    assert sent == [endpoint]
+    assert (await first.request("DELETE", base, json={"endpoint": endpoint}, headers=headers)).status_code == 204

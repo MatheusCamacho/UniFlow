@@ -73,6 +73,11 @@ class EmailChangeRequest(BaseModel):
         return normalize_email(value)
 
 
+class PasswordResetRequest(BaseModel):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    password: str = Field(min_length=12, max_length=128)
+
+
 class EmailCodeRequest(BaseModel):
     code: str = Field(pattern=r"^[0-9]{8}$")
 

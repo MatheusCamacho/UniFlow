@@ -57,9 +57,9 @@ def register(payload: Subscription, session: UserSession = Depends(get_current_s
     if not session.user.is_active:
         raise HTTPException(403, "Usuário inativo.")
     if not web_push_configured():
-        raise HTTPException(503, "Os lembretes no Android ainda estão indisponíveis.")
+        raise HTTPException(503, "Os lembretes neste aparelho estão indisponíveis.")
     if not re.fullmatch(ENDPOINT_PATTERN, payload.endpoint):
-        raise HTTPException(422, "Este navegador não fornece uma inscrição Android compatível.")
+        raise HTTPException(422, "Este aparelho não forneceu uma inscrição compatível.")
     fingerprint = sha256(payload.endpoint.encode()).hexdigest()
     existing = db.query(PushDevice).filter_by(endpoint_hash=fingerprint).with_for_update().first()
     if existing and existing.session_id != session.id:

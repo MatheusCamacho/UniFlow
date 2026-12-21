@@ -5,6 +5,7 @@ import { AndroidDownload, AndroidUpdateNotice } from "../../components/AndroidDo
 import { API_URL, apiFetch, setCsrfToken } from "../../lib/api";
 import type { AndroidRelease } from "../../lib/androidRelease";
 import { User } from "../../types";
+import { PasswordRecovery } from "./PasswordRecovery";
 
 const minimumPasswordLength = 12;
 const shortPasswordMessage = "Use pelo menos 12 caracteres na senha.";
@@ -20,6 +21,7 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
   onSuccess: (user: User) => void; androidDownload: AndroidRelease | null; androidUpdate: AndroidRelease | null;
 }) {
   const [registering, setRegistering] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -66,6 +68,8 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
     }
   }
 
+  if (recovering) return <PasswordRecovery initialEmail={email} onClose={() => setRecovering(false)} />;
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-paper px-4 py-8">
       <div className="panel w-full max-w-md p-6 sm:p-8">
@@ -106,6 +110,8 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
             {loading ? "Aguarde…" : registering ? "Criar conta" : "Entrar"}
           </button>
         </form>
+        {!registering && <button type="button" className="mt-3 text-sm font-semibold text-accent hover:underline"
+          onClick={() => { setPassword(""); setError(""); setRecovering(true); }}>Esqueci minha senha</button>}
 
         {googleAvailable && <a className="button mt-3 w-full" href={`${API_URL}/auth/google/start`}>Continuar com Google</a>}
 

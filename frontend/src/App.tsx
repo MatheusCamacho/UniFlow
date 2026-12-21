@@ -4,6 +4,7 @@ import { Layout } from "./components/Layout";
 import { AndroidUpdateNotice } from "./components/AndroidDownload";
 import { HistoryPage } from "./features/history/HistoryPage";
 import { LoginPage } from "./features/auth/LoginPage";
+import { PasswordRecovery } from "./features/auth/PasswordRecovery";
 import { CalendarPage } from "./features/calendar/CalendarPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { NotificationsPage } from "./features/notifications/NotificationsPage";
@@ -20,9 +21,14 @@ import { User } from "./types";
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [resetToken] = useState(() => window.location.hash.match(/^#recuperar-senha=([A-Za-z0-9_-]{43})$/)?.[1]);
   const [logoutError, setLogoutError] = useState("");
   const { hasUnread, refreshUnread } = useUnreadNotifications(user?.id);
   const { androidDownload, androidUpdate } = useAndroidRelease();
+
+  useEffect(() => {
+    if (resetToken) window.history.replaceState(null, "", window.location.pathname);
+  }, [resetToken]);
 
   useEffect(() => {
     apiFetch<{ user: User; csrf_token: string }>("/auth/me")
@@ -47,6 +53,8 @@ export default function App() {
     setCsrfToken("");
     setUser(null);
   }
+
+  if (resetToken) return <PasswordRecovery token={resetToken} onClose={() => window.location.replace("/")} />;
 
   if (window.location.pathname === "/privacidade") return <PrivacyPage />;
 

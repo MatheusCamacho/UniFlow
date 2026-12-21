@@ -42,6 +42,16 @@ class UserSession(Base):
     user: Mapped[User] = relationship("User")
 
 
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class AccountEmailCode(Base):
     __tablename__ = "account_email_codes"
 

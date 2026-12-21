@@ -1,8 +1,9 @@
 from datetime import timedelta
+import logging
 import os
 from secrets import compare_digest, randbelow
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, text, update
 from sqlalchemy.exc import IntegrityError
@@ -12,7 +13,7 @@ from app.api.deps import SESSION_COOKIE_NAME, get_current_session, get_current_u
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret, generate_token, hash_password, hash_token, verify_password
 from app.db.base import ensure_utc, utcnow
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.integrations.account_mail import AccountMailError, account_mail_available, send_account_email
 from app.integrations.google_calendar import is_google_configured
 from app.integrations.google_identity import (
@@ -24,10 +25,11 @@ from app.integrations.google_identity import (
     verify_google_identity,
 )
 from app.integrations.http_client import ExternalServiceError
-from app.models.entities import AccountEmailCode, AuthRateLimit, GoogleIdentity, User, UserSession
-from app.schemas.dto import AccountSettings, AuthResponse, DeleteAccountRequest, EmailChangeRequest, EmailCodeRequest, EmailUnlockRequest, LoginRequest, RegisterRequest, UserOut, normalize_email
+from app.models.entities import AccountEmailCode, AuthRateLimit, GoogleIdentity, PasswordReset, User, UserSession
+from app.schemas.dto import AccountSettings, AuthResponse, DeleteAccountRequest, EmailChangeRequest, EmailCodeRequest, EmailUnlockRequest, LoginRequest, PasswordResetRequest, RegisterRequest, UserOut, normalize_email
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
+logger = logging.getLogger("uniflow.auth")
 
 
 def throttle_auth(request: Request, db: Session, action: str, limit: int) -> None:
@@ -94,7 +96,7 @@ def register(payload: RegisterRequest, request: Request, response: Response, db:
 @router.post("/login", response_model=AuthResponse)
 def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     throttle_auth(request, db, "login", 25)
-    user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
+    user = db.query(User).filter_by(email=payload.email.strip().lower()).with_for_update().first()
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="E-mail ou senha inválidos.")
     return start_session(response, db, user)
@@ -331,3 +333,73 @@ def confirm_email(payload: EmailCodeRequest, request: Request,
         except AccountMailError:
             pass
     return user
+
+
+def _send_password_reset(email: str) -> None:
+    with SessionLocal() as db:
+        user = db.query(User).filter_by(email=email, is_active=True).with_for_update().first()
+        if not user or not user.email_verified_at or db.query(GoogleIdentity.subject).filter_by(user_id=user.id).first():
+            return
+        now = utcnow()
+        reset = db.get(PasswordReset, user.id)
+        if reset and ensure_utc(reset.requested_at) > now - timedelta(minutes=2):
+            return
+        if not reset:
+            reset = PasswordReset(user_id=user.id)
+            db.add(reset)
+
+        token = generate_token()
+        reset.email = user.email
+        reset.token_hash = hash_token(token)
+        reset.requested_at = now
+        reset.expires_at = now + timedelta(minutes=30)
+        url = f"{get_settings().frontend_origin.rstrip('/')}/#recuperar-senha={token}"
+        try:
+            send_account_email(
+                user.email, "Redefina sua senha do UniFlow",
+                f"Para escolher uma nova senha, abra este link em até 30 minutos:\n{url}\n\n"
+                "Se você não pediu a troca, pode ignorar este e-mail.",
+            )
+        except AccountMailError:
+            logger.warning("O serviço de e-mail recusou um pedido de recuperação.")
+            return
+        db.commit()
+        logger.info("Mensagem de recuperação de senha aceita pelo serviço de e-mail.")
+
+
+@router.post("/password/forgot", status_code=202)
+def forgot_password(payload: EmailChangeRequest, request: Request, background: BackgroundTasks,
+                    db: Session = Depends(get_db)):
+    throttle_auth(request, db, "password_forgot", 8)
+    if not account_mail_available():
+        raise HTTPException(503, "A recuperação por e-mail está temporariamente indisponível.")
+    background.add_task(_send_password_reset, payload.email)
+    return {"message": "Se o endereço estiver confirmado em uma conta com senha, você receberá um link."}
+
+
+@router.post("/password/reset", status_code=204)
+def reset_password(payload: PasswordResetRequest, request: Request, response: Response,
+                   db: Session = Depends(get_db)):
+    throttle_auth(request, db, "password_reset", 15)
+    token_hash = hash_token(payload.token)
+    candidate = db.query(PasswordReset.user_id).filter_by(token_hash=token_hash).first()
+    if not candidate:
+        raise HTTPException(400, "Este link expirou ou já foi usado. Peça um novo.")
+    user = db.query(User).filter_by(id=candidate.user_id, is_active=True).with_for_update().first()
+    reset = db.query(PasswordReset).filter_by(token_hash=token_hash).first()
+    now = utcnow()
+    if not user or not user.email_verified_at or not reset or reset.email != user.email or ensure_utc(reset.expires_at) <= now:
+        raise HTTPException(400, "Este link expirou ou já foi usado. Peça um novo.")
+    user.password_hash = hash_password(payload.password)
+    db.execute(update(UserSession).where(
+        UserSession.user_id == user.id, UserSession.revoked_at.is_(None),
+    ).values(revoked_at=now, email_change_until=None))
+    db.execute(delete(AccountEmailCode).where(AccountEmailCode.user_id == user.id))
+    db.delete(reset)
+    db.commit()
+    # Any session for this account has been revoked. Other accounts keep their own cookies.
+    current_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    if current_cookie and db.query(UserSession.id).filter_by(
+        user_id=user.id, session_token_hash=hash_token(current_cookie),
+    ).first():
+        response.delete_cookie(SESSION_COOKIE_NAME, path="/")

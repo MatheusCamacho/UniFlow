@@ -14,8 +14,11 @@ from app.models.entities import CalendarEvent, Notification, PushDelivery, PushD
 
 logger = logging.getLogger("uniflow.push")
 REMINDER_GRACE = timedelta(minutes=30)
-# Android's Chrome push service. Match the full URL and never follow redirects.
-ENDPOINT_PATTERN = r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9_:.~-]{1,1900}"
+# Restrict delivery to known push providers and never follow redirects.
+ENDPOINT_PATTERN = (
+    r"https://(?:fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9_:.~-]{1,1900}"
+    r"|[a-z0-9-]{1,63}\.push\.apple\.com/[A-Za-z0-9_~-]{1,1900})"
+)
 
 
 def event_reminder_keys(event: CalendarEvent) -> tuple[str, ...]:
