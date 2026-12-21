@@ -6,6 +6,7 @@ import type { User } from "../../types";
 type EmailStatus = {
   delivery_available: boolean;
   password_account: boolean;
+  email_verified: boolean;
   unlock_expires_at: string | null;
   pending_email: string | null;
 };
@@ -19,6 +20,7 @@ export function AccountEmail({ user, onSaved }: { user: User; onSaved: (user: Us
   const [notice, setNotice] = useState<{ text: string; error: boolean }>();
   const canSend = status?.delivery_available === true;
   const unlockExpiresAt = status?.unlock_expires_at;
+  const verified = !!user.email_verified_at || status?.email_verified === true;
 
   useEffect(() => {
     const request = new AbortController();
@@ -54,8 +56,9 @@ export function AccountEmail({ user, onSaved }: { user: User; onSaved: (user: Us
 
   function saveEmail(event: FormEvent) {
     event.preventDefault();
-    if (!status || !canSend || busy) return;
+    if (!status || busy) return;
     if (unlockExpiresAt) {
+      if (!canSend) return;
       void perform(async () => {
         const target = email.trim();
         try {
@@ -98,15 +101,15 @@ export function AccountEmail({ user, onSaved }: { user: User; onSaved: (user: Us
       onSaved(updated);
       setEmail(updated.email);
       setCode("");
-      setStatus({ ...status, pending_email: null, unlock_expires_at: null });
+      setStatus({ ...status, email_verified: true, pending_email: null, unlock_expires_at: null });
     }, "E-mail confirmado.");
   }
 
   return <section className="panel space-y-4 p-5 sm:p-6" aria-labelledby="account-email-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="account-email-title" className="section-heading flex items-center gap-2"><Mail size={18} aria-hidden="true" /> E-mail</h2>
-      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${user.email_verified_at ? "bg-emerald-50 text-success" : "bg-accent-soft text-accent"}`}>
-        {user.email_verified_at ? "Confirmado" : "A confirmar"}
+      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${verified ? "bg-emerald-50 text-success" : "bg-accent-soft text-accent"}`}>
+        {verified ? "Confirmado" : status ? "A confirmar" : "Verificando…"}
       </span>
     </header>
     <form className="space-y-3" onSubmit={saveEmail}>
@@ -123,16 +126,19 @@ export function AccountEmail({ user, onSaved }: { user: User; onSaved: (user: Us
           : <div className="space-y-2">
               <label className="form-label">Senha atual
                 <input className="field" type="password" autoComplete="current-password" value={password}
-                  required maxLength={128} disabled={!canSend || busy} onChange={(event) => setPassword(event.target.value)} />
+                  required maxLength={128} disabled={busy} onChange={(event) => setPassword(event.target.value)} />
               </label>
-              <button type="submit" className="button" disabled={!canSend || busy || !password}>
+              <button type="submit" className="button" disabled={busy || !password}>
                 <LockKeyhole size={15} aria-hidden="true" /> Liberar troca de e-mail
               </button>
             </div>
       )}
     </form>
-    {status?.password_account === false && <p className="text-sm text-muted">Esta conta usa o Google para entrar.</p>}
-    {status && !canSend && <p className="text-sm text-muted">O envio de códigos está indisponível no momento.</p>}
+    {status?.password_account === false && <p className="text-sm text-muted">
+      E-mail confirmado pelo Google. Esta conta usa o Google para entrar e não tem uma senha do UniFlow.
+    </p>}
+    {status?.password_account && !canSend && (!verified || unlockExpiresAt) &&
+      <p className="text-sm text-muted">O envio de códigos está indisponível no momento.</p>}
     {status?.pending_email && <form className="space-y-2 border-t border-line pt-4" onSubmit={confirmCode}>
       <p className="break-words text-sm text-muted">Código enviado para <strong>{status.pending_email}</strong>.</p>
       <label className="form-label">Código de confirmação
@@ -141,8 +147,8 @@ export function AccountEmail({ user, onSaved }: { user: User; onSaved: (user: Us
       </label>
       <button type="submit" className="button button-primary" disabled={busy || code.length !== 8}>Confirmar código</button>
     </form>}
-    {canSend && !user.email_verified_at && !unlockExpiresAt && (!status?.pending_email || status.pending_email === user.email) &&
-      <button type="button" className="button" disabled={busy} onClick={sendCode}>
+    {status?.password_account && !verified && !unlockExpiresAt && (!status.pending_email || status.pending_email === user.email) &&
+      <button type="button" className="button" disabled={busy || !canSend} onClick={sendCode}>
         {status?.pending_email ? "Reenviar código" : "Verificar meu e-mail"}
       </button>}
     {notice && <p role={notice.error ? "alert" : "status"} className={`notice ${notice.error ? "notice-error" : ""}`}>{notice.text}</p>}

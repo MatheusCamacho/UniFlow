@@ -514,3 +514,27 @@ async def test_failed_verification_delivery_leaves_no_confirmation_code(account_
     assert (await first.post(base + "/verify", headers=csrf)).status_code == 503
     assert (await first.get(base)).json()["pending_email"] is None
     assert (await first.get("/api/v1/auth/me")).json()["user"]["email_verified_at"] is None
+
+
+@pytest.mark.anyio
+async def test_existing_google_account_has_verified_email_without_local_password(account_clients, monkeypatch):
+    from app.api.v1.endpoints import auth
+    from app.models.entities import GoogleIdentity, User
+
+    first, _, engine = account_clients
+    account = (await create_account(first, "google-legacy@example.com")).json()
+    user_id = account["user"]["id"]
+    with Session(engine) as db:
+        assert db.get(User, user_id).email_verified_at is None
+        db.add(GoogleIdentity(user_id=user_id, subject="google-account-verified-before-release"))
+        db.commit()
+
+    monkeypatch.setattr(auth, "account_mail_available", lambda: False)
+    base = "/api/v1/auth/me/email"
+    result = (await first.get(base)).json()
+    assert result["email_verified"] is True
+    assert result["password_account"] is False
+    assert result["delivery_available"] is False
+    csrf = {"X-CSRF-Token": account["csrf_token"]}
+    assert (await first.post(base + "/verify", headers=csrf)).status_code == 409
+    assert (await first.post(base + "/unlock", json={"password": "uma-senha-forte-de-teste"}, headers=csrf)).status_code == 409

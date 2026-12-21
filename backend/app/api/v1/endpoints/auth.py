@@ -216,9 +216,11 @@ def _check_email_grant(session: UserSession) -> bool:
 @router.get("/me/email")
 def email_status(session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
     pending = db.get(AccountEmailCode, session.user_id)
+    google_account = db.query(GoogleIdentity.subject).filter_by(user_id=session.user_id).first() is not None
     return {
         "delivery_available": account_mail_available(),
-        "password_account": db.query(GoogleIdentity.subject).filter_by(user_id=session.user_id).first() is None,
+        "password_account": not google_account,
+        "email_verified": bool(session.user.email_verified_at or google_account),
         "unlock_expires_at": ensure_utc(session.email_change_until) if _check_email_grant(session) else None,
         "pending_email": pending.target_email if pending and ensure_utc(pending.expires_at) > utcnow() and pending.attempts < 5 else None,
     }
@@ -268,7 +270,7 @@ def request_email_verification(request: Request, session: UserSession = Depends(
                                db: Session = Depends(get_db)):
     throttle_auth(request, db, "email_delivery", 8)
     user = _lock_email_account(db, session)
-    if user.email_verified_at:
+    if user.email_verified_at or db.query(GoogleIdentity.subject).filter_by(user_id=user.id).first():
         raise HTTPException(409, "Seu e-mail já foi confirmado.")
     _send_email_code(db, user, user.email)
     db.commit()
