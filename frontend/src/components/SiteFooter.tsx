@@ -8,17 +8,19 @@ const profiles = [
 ];
 
 export function SiteFooter() {
-  return <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-line pt-4 text-xs text-muted">
-    <div className="space-y-1">
-      <p>UniFlow é um projeto de <strong className="font-semibold text-ink">Matheus Boanova Camacho</strong>.</p>
-      <p>IA usada como apoio durante o desenvolvimento.</p>
+  return <footer className="site-footer border-t border-line pt-4 text-xs text-muted">
+    <div className="site-footer-content">
+      <div className="space-y-1 leading-relaxed">
+        <p>UniFlow é um projeto de <strong className="font-semibold text-ink">Matheus Boanova Camacho</strong>.</p>
+        <p>IA usada como apoio durante o desenvolvimento.</p>
+      </div>
+      <nav className="site-footer-links" aria-label="Perfis do criador">
+        {profiles.map(({ label, href, Icon }) => (
+          <a key={label} href={href} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 font-medium hover:bg-accent-soft hover:text-accent">
+            <Icon size={14} className="shrink-0" aria-hidden="true" />{label}
+          </a>
+        ))}
+      </nav>
     </div>
-    <nav className="flex flex-wrap gap-x-3 gap-y-2" aria-label="Perfis do criador">
-      {profiles.map(({ label, href, Icon }) => (
-        <a key={label} href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 py-1 font-medium hover:text-accent hover:underline">
-          <Icon size={14} aria-hidden="true" />{label}
-        </a>
-      ))}
-    </nav>
   </footer>;
 }

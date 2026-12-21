@@ -157,48 +157,44 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
         <TaskList tasks={data.overdue_tasks.slice(0, 3)} zone={user.timezone}
           empty="Nenhuma tarefa atrasada." onSelect={openOverdueTask} disabled={syncing || resolving} />
       </section>
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="grid min-w-0 gap-4">
-          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
-            <div className="flex flex-wrap items-center justify-between gap-x-2">
-              <h2 className="section-title"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Agenda de hoje</h2>
-              <Link to={`/calendar?day=${day}`} className="quiet-link">Abrir agenda <ArrowUpRight size={15} aria-hidden="true" /></Link>
-            </div>
-            {data.today_events.length ? <ul className="mt-2 divide-y divide-line">
-              {data.today_events.map((event) => <li key={event.id}>
-                <Link className="flex min-h-12 items-center gap-3 rounded-lg px-1 py-2.5 hover:bg-paper hover:text-accent" to={`/calendar?event=${event.id}`}>
-                  <span className="w-[4.5rem] shrink-0 rounded-lg bg-accent-soft py-1.5 text-center text-xs font-semibold tabular-nums text-accent">{event.all_day ? "Dia inteiro" : event.start_at ? wallTime(instant(event.start_at), user.timezone).slice(11) : "Sem hora"}</span>
-                  <span className="min-w-0 flex-1 break-words text-sm font-semibold">{event.title}
-                    {(event.subject || event.location) && <span className="mt-1 block text-xs font-normal text-muted">{[event.subject && subjectLabel(event.subject), event.location].filter(Boolean).join(" · ")}</span>}
-                  </span>
-                  <ChevronRight size={15} className="shrink-0 text-muted" aria-hidden="true" />
-                </Link>
-              </li>)}
-            </ul> : <p className="empty-state">Nenhum compromisso hoje.</p>}
-          </section>
-          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
-            <h2 className="section-title"><span className="section-icon"><CircleCheck size={18} aria-hidden="true" /></span>Entregas de hoje</h2>
-            {taskEffort > 0 && <p className="mt-2 text-xs text-muted">{effortLabel(taskEffort)} de esforço estimado{unestimated ? ` · ${unestimated} sem estimativa` : ""}</p>}
-            <TaskList tasks={data.today_tasks} zone={user.timezone} empty="Nenhum prazo restante hoje." />
-          </section>
-        </div>
-        <div className="grid min-w-0 gap-4">
-          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
-            <h2 className="section-title"><span className="section-icon"><Clock3 size={18} aria-hidden="true" /></span>Próximo compromisso</h2>
-            {next ? <Link to={`/calendar?event=${next.id}`} className="mt-3 block rounded-xl bg-accent-soft p-3 hover:text-accent">
-              <p className="break-words font-bold">{next.title}</p>
-              <p className="mt-1 break-words text-sm text-muted">{[next.all_day && nextDay ? new Intl.DateTimeFormat("pt-BR", {
-                dateStyle: "short", timeZone: "UTC",
-              }).format(new Date(nextDay + "T00:00Z")) + " · Dia inteiro" : formatDateTime(next.start_at, user.timezone),
-              next.subject && subjectLabel(next.subject), next.location].filter(Boolean).join(" · ")}</p>
-            </Link> : <p className="empty-state">Nenhum compromisso futuro com data marcada.</p>}
-            <Link to="/calendar?view=week" className="quiet-link mt-1">Planejar a semana <ArrowUpRight size={15} aria-hidden="true" /></Link>
-          </section>
-          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
-            <h2 className="section-title"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Próximas entregas</h2>
-            <TaskList tasks={data.upcoming_tasks} zone={user.timezone} empty="Nenhum prazo após hoje." />
-          </section>
-        </div>
+      <div className="grid gap-4 xl:grid-flow-col xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] xl:grid-rows-[auto_auto]">
+        <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <h2 className="section-title min-h-11"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Agenda de hoje</h2>
+            <Link to={`/calendar?day=${day}`} className="quiet-link">Abrir agenda <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          </div>
+          {data.today_events.length ? <ul className="mt-2 divide-y divide-line">
+            {data.today_events.map((event) => <li key={event.id}>
+              <Link className="flex min-h-12 items-center gap-3 rounded-lg px-1 py-2.5 hover:bg-paper hover:text-accent" to={`/calendar?event=${event.id}`}>
+                <span className="w-[4.5rem] shrink-0 rounded-lg bg-accent-soft py-1.5 text-center text-xs font-semibold tabular-nums text-accent">{event.all_day ? "Dia inteiro" : event.start_at ? wallTime(instant(event.start_at), user.timezone).slice(11) : "Sem hora"}</span>
+                <span className="min-w-0 flex-1 break-words text-sm font-semibold">{event.title}
+                  {(event.subject || event.location) && <span className="mt-1 block text-xs font-normal text-muted">{[event.subject && subjectLabel(event.subject), event.location].filter(Boolean).join(" · ")}</span>}
+                </span>
+                <ChevronRight size={15} className="shrink-0 text-muted" aria-hidden="true" />
+              </Link>
+            </li>)}
+          </ul> : <p className="empty-state">Nenhum compromisso hoje.</p>}
+        </section>
+        <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+          <h2 className="section-title min-h-11"><span className="section-icon"><CircleCheck size={18} aria-hidden="true" /></span>Entregas de hoje</h2>
+          {taskEffort > 0 && <p className="mt-2 text-xs text-muted">{effortLabel(taskEffort)} de esforço estimado{unestimated ? ` · ${unestimated} sem estimativa` : ""}</p>}
+          <TaskList tasks={data.today_tasks} zone={user.timezone} empty="Nenhum prazo restante hoje." />
+        </section>
+        <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+          <h2 className="section-title min-h-11"><span className="section-icon"><Clock3 size={18} aria-hidden="true" /></span>Próximo compromisso</h2>
+          {next ? <Link to={`/calendar?event=${next.id}`} className="mt-3 block rounded-xl bg-accent-soft p-3 hover:text-accent">
+            <p className="break-words font-bold">{next.title}</p>
+            <p className="mt-1 break-words text-sm text-muted">{[next.all_day && nextDay ? new Intl.DateTimeFormat("pt-BR", {
+              dateStyle: "short", timeZone: "UTC",
+            }).format(new Date(nextDay + "T00:00Z")) + " · Dia inteiro" : formatDateTime(next.start_at, user.timezone),
+            next.subject && subjectLabel(next.subject), next.location].filter(Boolean).join(" · ")}</p>
+          </Link> : <p className="empty-state">Nenhum compromisso futuro com data marcada.</p>}
+          <Link to="/calendar?view=week" className="quiet-link mt-1">Planejar a semana <ArrowUpRight size={15} aria-hidden="true" /></Link>
+        </section>
+        <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+          <h2 className="section-title min-h-11"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Próximas entregas</h2>
+          <TaskList tasks={data.upcoming_tasks} zone={user.timezone} empty="Nenhum prazo após hoje." />
+        </section>
       </div>
       <section className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
         <div>

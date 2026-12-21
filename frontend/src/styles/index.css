@@ -22,6 +22,15 @@ body {
 
 h1, h2, .font-editorial { font-family: inherit; letter-spacing: -0.045em; }
 
+.site-footer { container-type: inline-size; }
+.site-footer-content { display: grid; justify-items: center; gap: .75rem; text-align: center; }
+.site-footer-links { display: grid; width: min(100%, 18rem); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .125rem .5rem; }
+
+@container (min-width: 42rem) {
+  .site-footer-content { grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: start; gap: 1.5rem; text-align: start; }
+  .site-footer-links { width: auto; grid-template-columns: repeat(4, max-content); gap: .25rem; }
+}
+
 html:has(.fixed-dialog) { scrollbar-gutter: stable; }
 html:has(.fixed-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 
