@@ -1,25 +1,39 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Bell, CalendarDays, Plus, RefreshCw } from "lucide-react";
-import { apiFetch, formatDateTime } from "../../lib/api";
+import { ArrowUpRight, Bell, CalendarDays, CalendarOff, Check, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
+import { ApiError, apiFetch, formatDateTime } from "../../lib/api";
 import { effortLabel, instant, subjectLabel, wallTime } from "../../lib/planning";
 import { DashboardData, SyncRun, Task, User } from "../../types";
 
 const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
+const overdueActions = [
+  { status: "completed", label: "Feita com atraso", icon: Check, notice: "Tarefa registrada como feita com atraso." },
+  { status: "cancelled", label: "Cancelar tarefa", icon: X, notice: "Tarefa cancelada." },
+  { status: "deadline_closed", label: "Prazo encerrado", description: "A entrega já foi fechada.", icon: CalendarOff, notice: "Tarefa registrada com prazo encerrado." },
+] as const;
 
-function TaskList({ tasks, zone, empty }: { tasks: Task[]; zone: string; empty: string }) {
+function TaskList({ tasks, zone, empty, onSelect, disabled }: {
+  tasks: Task[]; zone: string; empty: string; onSelect?: (task: Task) => void; disabled?: boolean;
+}) {
   if (!tasks.length) return <p className="rounded-lg bg-paper p-3 text-sm text-muted">{empty}</p>;
+  const rowClass = "flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-3 text-sm hover:text-accent";
   return <ul className="divide-y divide-line">
-    {tasks.map((task) => <li key={task.id}>
-      <Link className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-3 text-sm hover:text-accent" to={`/tasks?task=${task.id}`}>
-        <div className="min-w-0" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 8 } : undefined}>
-          <p className="break-words font-semibold">{task.title}</p>
-          <p className="text-xs text-muted">{[task.subject && subjectLabel(task.subject), priorities[task.priority],
-            task.estimated_minutes && effortLabel(task.estimated_minutes)].filter(Boolean).join(" · ")}</p>
-        </div>
-        <span className="text-xs text-muted">{formatDateTime(task.due_at, zone)}</span>
-      </Link>
-    </li>)}
+    {tasks.map((task) => {
+      const content = <>
+        <span className="min-w-0" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 8 } : undefined}>
+          <span className="block break-words font-semibold">{task.title}</span>
+          <span className="block text-xs text-muted">{[task.subject && subjectLabel(task.subject), priorities[task.priority],
+            task.estimated_minutes && effortLabel(task.estimated_minutes)].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="flex items-center gap-1 text-xs text-muted">
+          {formatDateTime(task.due_at, zone)}{onSelect && <ChevronRight size={15} aria-hidden="true" />}
+        </span>
+      </>;
+      return <li key={task.id}>
+        {onSelect ? <button type="button" className={`${rowClass} w-full text-left`} aria-haspopup="dialog" disabled={disabled} onClick={() => onSelect(task)}>{content}</button>
+          : <Link className={rowClass} to={`/tasks?task=${task.id}`}>{content}</Link>}
+      </li>;
+    })}
   </ul>;
 }
 
@@ -27,12 +41,57 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
   const [data, setData] = useState<DashboardData | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState("");
+  const overdueDialog = useRef<HTMLDialogElement>(null);
+  const overdueHeading = useRef<HTMLHeadingElement>(null);
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [resolutionError, setResolutionError] = useState("");
 
   async function load() {
     setData(await apiFetch<DashboardData>("/dashboard"));
   }
 
   useEffect(() => { load().catch((err: Error) => setNotice(err.message)); }, []);
+
+  function openOverdueTask(task: Task) {
+    setResolutionError("");
+    setSelectedTask(task);
+    overdueDialog.current?.showModal();
+  }
+
+  async function resolveOverdueTask(action: typeof overdueActions[number]) {
+    if (!selectedTask?.due_at || resolving) return;
+    setResolving(true);
+    setResolutionError("");
+    try {
+      await apiFetch<Task>(`/tasks/${selectedTask.id}/resolve-overdue`, {
+        method: "POST",
+        body: JSON.stringify({ status: action.status, expected_due_at: selectedTask.due_at }),
+      });
+      setData((current) => current && {
+        ...current,
+        overdue_tasks: current.overdue_tasks.filter((task) => task.id !== selectedTask.id),
+        overdue_count: Math.max(0, current.overdue_count - 1),
+        weekly_completed: current.weekly_completed + Number(action.status === "completed"),
+      });
+      overdueDialog.current?.close();
+      overdueHeading.current?.focus();
+      setNotice(action.notice);
+      await load().catch(() => {});
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Não foi possível salvar a alteração.";
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
+        overdueDialog.current?.close();
+        overdueHeading.current?.focus();
+        setNotice(message);
+        await load().catch(() => {});
+      } else {
+        setResolutionError(message);
+      }
+    } finally {
+      setResolving(false);
+    }
+  }
 
   async function refresh() {
     setSyncing(true);
@@ -77,7 +136,7 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
       </div>
       <div className="flex flex-wrap gap-2">
         <Link className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" to="/tasks?new=1"><Plus size={17} />Anotar tarefa</Link>
-        <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing}>
+        <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing || resolving}>
           <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando…" : "Atualizar"}
         </button>
       </div>
@@ -123,10 +182,11 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <section className="panel p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="section-heading">Atrasadas ({data.overdue_count})</h2>
+            <h2 ref={overdueHeading} tabIndex={-1} className="section-heading">Atrasadas ({data.overdue_count})</h2>
             {data.overdue_count > 3 && <Link className="text-sm font-semibold text-accent hover:underline" to="/tasks?status=overdue">Ver todas</Link>}
           </div>
-          <div className="mt-3"><TaskList tasks={data.overdue_tasks.slice(0, 3)} zone={user.timezone} empty="Nenhuma tarefa atrasada." /></div>
+          <div className="mt-3"><TaskList tasks={data.overdue_tasks.slice(0, 3)} zone={user.timezone}
+            empty="Nenhuma tarefa atrasada." onSelect={openOverdueTask} disabled={syncing || resolving} /></div>
         </section>
         <section className="panel space-y-3 p-4 sm:p-5">
           <h2 className="section-heading">Últimos 7 dias</h2>
@@ -138,5 +198,23 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
         </section>
       </div>
     </>}
+    <dialog ref={overdueDialog} aria-labelledby="overdue-task-title" aria-describedby="overdue-task-due"
+      className="panel w-[calc(100%-2rem)] max-w-md overflow-y-auto p-5 text-ink backdrop:bg-ink/60 sm:p-6"
+      onCancel={(event) => { if (resolving) event.preventDefault(); }}>
+      <h2 id="overdue-task-title" className="section-heading break-words">{selectedTask?.title}</h2>
+      <p id="overdue-task-due" className="mt-1 text-sm text-muted">Prazo original: {formatDateTime(selectedTask?.due_at ?? null, user.timezone)}</p>
+      <div className="mt-4 grid gap-2">
+        {overdueActions.map((action) => <button key={action.status} type="button"
+          className="button min-h-11 !justify-start text-left" disabled={resolving}
+          onClick={() => resolveOverdueTask(action)}>
+          <action.icon size={17} className="shrink-0" aria-hidden="true" />
+          <span>{action.label}{"description" in action && <span className="block text-xs font-normal text-muted">{action.description}</span>}</span>
+        </button>)}
+      </div>
+      {resolutionError && <p role="alert" className="notice notice-error mt-3">{resolutionError}</p>}
+      <div className="mt-4 flex justify-end">
+        <button type="button" className="button" autoFocus disabled={resolving} onClick={() => overdueDialog.current?.close()}>Voltar</button>
+      </div>
+    </dialog>
   </div>;
 }

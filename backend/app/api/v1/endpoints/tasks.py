@@ -7,8 +7,8 @@ from app.activity import record_activity
 from app.api.deps import get_current_user, require_owned_subject
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
-from app.models.entities import CalendarEvent, Task, User
-from app.schemas.dto import TaskCreate, TaskOut, TaskUpdate
+from app.models.entities import CalendarEvent, OPEN_TASK_STATUSES, Task, User
+from app.schemas.dto import OverdueTaskResolution, TaskCreate, TaskOut, TaskUpdate
 
 router = APIRouter(prefix="/tasks", tags=["Tarefas"])
 
@@ -21,7 +21,7 @@ def _sync_linked_event_for_task(db: Session, task: Task) -> None:
         .first()
     )
 
-    if task.deleted_at is not None or task.status == "completed" or not task.due_at:
+    if task.deleted_at is not None or task.status not in OPEN_TASK_STATUSES or not task.due_at:
         if existing and existing.deleted_at is None:
             existing.deleted_at = utcnow()
         return
@@ -103,13 +103,7 @@ def create_task(
     return task
 
 
-@router.patch("/{task_id}", response_model=TaskOut)
-def update_task(
-    task_id: str,
-    payload: TaskUpdate,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
+def _locked_task(db: Session, user: User, task_id: str) -> Task:
     task = (
         db.query(Task)
         .options(joinedload(Task.subject))
@@ -118,35 +112,61 @@ def update_task(
         .first()
     )
     if not task:
-        raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+        raise HTTPException(404, "Tarefa não encontrada.")
+    return task
 
-    updates = payload.model_dump(exclude_unset=True)
+
+def _apply_task_update(db: Session, user: User, task: Task, updates: dict) -> Task:
     if any(updates.get(field, True) is None for field in ("title", "status", "priority", "sync_due_to_google")):
         raise HTTPException(422, "Os campos obrigatórios da tarefa não podem ficar vazios.")
     old_status = task.status
     old_due = ensure_utc(task.due_at)
     require_owned_subject(db, user.id, updates.get("subject_id"))
-    if 'due_at' in updates:
-        updates['due_at'] = ensure_utc(updates['due_at'])
+    if "due_at" in updates:
+        updates["due_at"] = ensure_utc(updates["due_at"])
     for field, value in updates.items():
         setattr(task, field, value)
 
+    new_due = ensure_utc(task.due_at)
     if task.status != old_status:
         task.completed_at = utcnow() if task.status == "completed" else None
 
     _sync_linked_event_for_task(db, task)
-    if old_due != ensure_utc(task.due_at):
+    if old_due != new_due:
         def local_due(value: datetime | None) -> str:
             return value.astimezone(ZoneInfo(user.timezone)).strftime("%d/%m/%Y %H:%M") if value else "Sem prazo"
 
-        record_activity(db, user.id, "task", task, "rescheduled", f"{local_due(old_due)} → {local_due(ensure_utc(task.due_at))}")
-    elif task.status == "completed" and old_status != task.status:
-        record_activity(db, user.id, "task", task, "completed")
-    elif updates:
+        record_activity(db, user.id, "task", task, "rescheduled", f"{local_due(old_due)} → {local_due(new_due)}")
+    if task.status != old_status and task.status not in OPEN_TASK_STATUSES:
+        late = task.completed_at and new_due and task.completed_at > new_due
+        record_activity(db, user.id, "task", task, task.status, "Feita com atraso." if late else None)
+    elif old_due == new_due and updates:
         record_activity(db, user.id, "task", task, "updated")
     db.commit()
     db.refresh(task)
     return task
+
+
+@router.patch("/{task_id}", response_model=TaskOut)
+def update_task(
+    task_id: str,
+    payload: TaskUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _apply_task_update(db, user, _locked_task(db, user, task_id), payload.model_dump(exclude_unset=True))
+
+
+@router.post("/{task_id}/resolve-overdue", response_model=TaskOut)
+def resolve_overdue_task(
+    task_id: str, payload: OverdueTaskResolution,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    task = _locked_task(db, user, task_id)
+    due = ensure_utc(task.due_at)
+    if task.status not in OPEN_TASK_STATUSES or due is None or due >= utcnow() or due != ensure_utc(payload.expected_due_at):
+        raise HTTPException(409, "A tarefa foi atualizada. Confira a lista de atrasadas.")
+    return _apply_task_update(db, user, task, {"status": payload.status})
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)

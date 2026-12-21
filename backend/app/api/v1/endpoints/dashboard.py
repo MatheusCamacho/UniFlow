@@ -7,7 +7,7 @@ from app.api.deps import get_current_user
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
 from app.integrations.google_calendar import google_connection, is_google_configured
-from app.models.entities import ActivityEntry, CalendarEvent, Notification, Task, User
+from app.models.entities import ActivityEntry, CalendarEvent, Notification, OPEN_TASK_STATUSES, Task, User
 from app.schemas.dto import DashboardOut, GoogleStatusOut
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
@@ -66,13 +66,13 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
 
     overdue_tasks = [
         t for t in all_tasks
-        if t.status != "completed" and t.due_at and ensure_utc(t.due_at) < now
+        if t.status in OPEN_TASK_STATUSES and t.due_at and ensure_utc(t.due_at) < now
     ]
     overdue_tasks.sort(key=lambda t: ensure_utc(t.due_at))
 
     upcoming_tasks = [
         t for t in all_tasks
-        if t.status != "completed" and (t.due_at is None or ensure_utc(t.due_at) >= now)
+        if t.status in OPEN_TASK_STATUSES and (t.due_at is None or ensure_utc(t.due_at) >= now)
     ]
     upcoming_tasks.sort(key=lambda t: ensure_utc(t.due_at) or (now + timedelta(days=3650)))
 
@@ -86,7 +86,7 @@ def get_dashboard(user: User = Depends(get_current_user), db: Session = Depends(
         1 for t in all_tasks
         if t.status == "completed" and t.completed_at and ensure_utc(t.completed_at) >= week_ago
     )
-    weekly_pending = sum(1 for t in all_tasks if t.status != "completed")
+    weekly_pending = sum(1 for t in all_tasks if t.status in OPEN_TASK_STATUSES)
 
     conn = google_connection(db, user.id)
     google_status = (

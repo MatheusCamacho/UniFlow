@@ -104,6 +104,9 @@ class Subject(Base, TimestampMixin):
     __table_args__ = (Index("ix_subjects_user_archived_name", "user_id", "is_archived", "name"),)
 
 
+OPEN_TASK_STATUSES = ("pending", "in_progress")
+
+
 class Task(Base, TimestampMixin):
     __tablename__ = "tasks"
 
@@ -112,7 +115,7 @@ class Task(Base, TimestampMixin):
     subject_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # status: pending | in_progress | completed
+    # status: pending | in_progress | completed | cancelled | deadline_closed
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
     # priority: low | normal | high | urgent
     priority: Mapped[str] = mapped_column(String(20), default="normal", nullable=False)

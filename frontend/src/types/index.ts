@@ -23,7 +23,7 @@ export interface Task {
   subject_id: string | null;
   title: string;
   description: string | null;
-  status: "pending" | "in_progress" | "completed";
+  status: "pending" | "in_progress" | "completed" | "cancelled" | "deadline_closed";
   priority: "low" | "normal" | "high" | "urgent";
   due_at: string | null;
   estimated_minutes: number | null;

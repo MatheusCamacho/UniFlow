@@ -1,16 +1,30 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { addCalendarDays, atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
 import { Subject, Task, User } from "../../types";
 
 const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
-const statuses: Record<Task["status"], string> = { pending: "Pendente", in_progress: "Em andamento", completed: "Concluída" };
+const statuses: Record<Task["status"], string> = {
+  pending: "Pendente", in_progress: "Em andamento", completed: "Concluída",
+  cancelled: "Cancelada", deadline_closed: "Prazo encerrado",
+};
 const empty = {
   title: "", subject_id: "", description: "", priority: "normal" as Task["priority"], status: "pending" as Task["status"],
   due_at: "", estimated_minutes: "", reminder_minutes: "", sync_due_to_google: false,
 };
+
+function isOpen(task: Task) {
+  return task.status === "pending" || task.status === "in_progress";
+}
+
+function taskStatusLabel(task: Task) {
+  if (task.status === "completed" && task.completed_at && task.due_at && instant(task.completed_at) > instant(task.due_at)) {
+    return "Feita com atraso";
+  }
+  return statuses[task.status];
+}
 
 export function TasksPage({ user }: { user: User }) {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -122,7 +136,7 @@ export function TasksPage({ user }: { user: User }) {
   }
 
   function changeStatus(task: Task) {
-    const complete = task.status !== "completed";
+    const complete = isOpen(task);
     const path = `/tasks/${task.id}`;
     mutate(() => apiFetch(path, { method: "PATCH", body: JSON.stringify({ status: complete ? "completed" : "pending" }) }),
       complete ? "Tarefa concluída." : "Tarefa reaberta.",
@@ -144,10 +158,18 @@ export function TasksPage({ user }: { user: User }) {
       { path, init: { method: "PATCH", body: JSON.stringify({ due_at: task.due_at }) } });
   }
 
+  function matchesStatus(task: Task) {
+    switch (filter) {
+      case "all": return true;
+      case "open": return isOpen(task);
+      case "overdue": return isOpen(task) && !!task.due_at && +instant(task.due_at) < Date.now();
+      case "closed": return task.status === "cancelled" || task.status === "deadline_closed";
+      default: return task.status === filter;
+    }
+  }
   const visible = tasks.filter((task) => {
     const date = task.due_at ? wallTime(instant(task.due_at), user.timezone).slice(0, 10) : "";
-    const overdue = !!task.due_at && +instant(task.due_at) < Date.now() && task.status !== "completed";
-    return (filter === "all" || (filter === "open" ? task.status !== "completed" : filter === "overdue" ? overdue : filter === task.status))
+    return matchesStatus(task)
       && (!institution || task.subject?.institution === institution)
       && (!discipline || task.subject_id === discipline)
       && (!start || (!!date && date >= start)) && (!end || (!!date && date <= end))
@@ -234,7 +256,8 @@ export function TasksPage({ user }: { user: User }) {
           next.set("status", e.target.value);
           setParams(next, { replace: true });
         }}>
-          <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Concluídas</option><option value="all">Todos os estados</option>
+          <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Concluídas</option>
+          <option value="closed">Encerradas</option><option value="all">Todos os estados</option>
         </select>
         <select className="field" aria-label="Instituição das tarefas" value={institution} onChange={(e) => setInstitution(e.target.value)}>
           <option value="">Todas as instituições</option>
@@ -264,17 +287,19 @@ export function TasksPage({ user }: { user: User }) {
         {loading ? <p className="p-5 text-sm text-muted">Carregando tarefas…</p> : !visible.length ? <p className="p-5 text-sm text-muted">Nenhuma tarefa com esses filtros.</p> :
           visible.map((task) => <article key={task.id} className="p-4">
             <div className="flex items-start gap-3">
-              <button type="button" disabled={saving} className="icon-button shrink-0" aria-label={task.status === "completed" ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
-                aria-pressed={task.status === "completed"} onClick={() => changeStatus(task)}><Check size={17} className={task.status === "completed" ? "text-success" : "text-muted"} /></button>
+              <button type="button" disabled={saving} className="icon-button shrink-0" aria-label={isOpen(task) ? `Concluir ${task.title}` : `Reabrir ${task.title}`}
+                onClick={() => changeStatus(task)}>
+                {isOpen(task) || task.status === "completed" ? <Check size={17} className={task.status === "completed" ? "text-success" : "text-muted"} /> : <RotateCcw size={17} />}
+              </button>
               <div className="min-w-0 flex-1">
                 <button type="button" onClick={() => edit(task)} className="break-words text-left text-sm font-bold hover:text-accent">{task.title}</button>
                 <p className="mt-1 text-xs text-muted" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 7 } : undefined}>
-                  {[task.subject ? subjectLabel(task.subject) : "Sem disciplina", statuses[task.status], priorities[task.priority],
+                  {[task.subject ? subjectLabel(task.subject) : "Sem disciplina", taskStatusLabel(task), priorities[task.priority],
                     formatDateTime(task.due_at, user.timezone), task.estimated_minutes && effortLabel(task.estimated_minutes),
                     task.due_at && task.sync_due_to_google && "Google Calendar"].filter(Boolean).join(" · ")}
                 </p>
                 {task.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{task.description}</p>}
-                {task.due_at && task.status !== "completed" && <button type="button" disabled={saving}
+                {task.due_at && isOpen(task) && <button type="button" disabled={saving}
                   className="mt-1 min-h-9 text-xs font-semibold text-accent hover:underline" onClick={() => postpone(task)}>Adiar 1 dia</button>}
               </div>
               <button type="button" className="icon-button" aria-label={`Editar ${task.title}`} onClick={() => edit(task)}><Pencil size={16} /></button>

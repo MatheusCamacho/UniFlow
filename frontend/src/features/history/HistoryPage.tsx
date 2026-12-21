@@ -7,7 +7,8 @@ import { ActivityEntry, CalendarEvent, Subject, Task, User } from "../../types";
 
 const actions: Record<string, string> = {
   created: "Criação", updated: "Edição", rescheduled: "Prazo adiado ou antecipado",
-  completed: "Conclusão", deleted: "Movido para a lixeira", restored: "Restauração", archived: "Arquivamento",
+  completed: "Conclusão", cancelled: "Cancelamento", deadline_closed: "Prazo encerrado",
+  deleted: "Movido para a lixeira", restored: "Restauração", archived: "Arquivamento",
 };
 const kinds = { task: "Tarefa", event: "Evento", subject: "Disciplina" };
 

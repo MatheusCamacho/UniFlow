@@ -214,6 +214,71 @@ async def test_activity_and_exports_are_private_and_support_restoration(account_
 
 
 @pytest.mark.anyio
+async def test_overdue_task_resolution_preserves_history_and_supports_reopening(account_clients):
+    from datetime import timedelta
+    from icalendar import Calendar
+    from app.db.base import utcnow
+    from app.models.entities import CalendarEvent
+
+    owner, other, engine = account_clients
+    owner_csrf = {"X-CSRF-Token": (await create_account(owner, "late@example.com")).json()["csrf_token"]}
+    other_csrf = {"X-CSRF-Token": (await create_account(other, "other@example.com")).json()["csrf_token"]}
+    overdue = utcnow() - timedelta(hours=1)
+    future = utcnow() + timedelta(days=1)
+
+    async def create(title, due):
+        response = await owner.post("/api/v1/tasks", headers=owner_csrf, json={"title": title, "due_at": due.isoformat()})
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def path(task):
+        return f"/api/v1/tasks/{task['id']}/resolve-overdue"
+
+    completed = await create("Relatório", overdue)
+    cancelled = await create("Exercícios", overdue)
+    closed = await create("Questionário", overdue)
+    upcoming = await create("Prova", future)
+    payload = {"status": "completed", "expected_due_at": completed["due_at"]}
+    assert (await other.post(path(completed), headers=other_csrf, json=payload)).status_code == 404
+    assert (await owner.post(path(upcoming), headers=owner_csrf, json={
+        **payload, "expected_due_at": upcoming["due_at"],
+    })).status_code == 409
+    assert (await owner.post(path(completed), headers=owner_csrf, json={
+        **payload, "expected_due_at": (overdue - timedelta(minutes=5)).isoformat(),
+    })).status_code == 409
+    assert (await owner.get("/api/v1/dashboard")).json()["overdue_count"] == 3
+    for task, outcome in [(completed, "completed"), (cancelled, "cancelled"), (closed, "deadline_closed")]:
+        response = await owner.post(path(task), headers=owner_csrf, json={"status": outcome, "expected_due_at": task["due_at"]})
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == outcome
+        assert bool(response.json()["completed_at"]) == (outcome == "completed")
+    assert (await owner.post(path(completed), headers=owner_csrf, json=payload)).status_code == 409
+
+    dashboard = (await owner.get("/api/v1/dashboard")).json()
+    assert dashboard["overdue_count"] == 0
+    assert dashboard["weekly_completed"] == 1
+    assert dashboard["weekly_pending"] == 1
+    assert (await owner.get("/api/v1/tasks", params={"deleted": True})).json() == []
+    history = (await owner.get("/api/v1/history")).json()
+    actions = {entry["action"]: entry for entry in history if entry["action"] != "created"}
+    assert set(actions) == {"completed", "cancelled", "deadline_closed"}
+    assert actions["completed"]["detail"] == "Feita com atraso."
+    ics = await owner.get("/api/v1/history/export/ics")
+    todos = Calendar.from_ical(ics.content).walk("VTODO")
+    assert {str(todo["summary"]): str(todo["status"]) for todo in todos} == {
+        "Relatório": "COMPLETED", "Exercícios": "CANCELLED", "Questionário": "CANCELLED", "Prova": "NEEDS-ACTION",
+    }
+    with Session(engine) as db:
+        assert {event.linked_task_id for event in db.query(CalendarEvent).filter_by(deleted_at=None)} == {upcoming["id"]}
+
+    reopened = await owner.patch(f"/api/v1/tasks/{closed['id']}", headers=owner_csrf, json={"status": "pending"})
+    assert reopened.status_code == 200
+    assert (await owner.get("/api/v1/dashboard")).json()["overdue_count"] == 1
+    with Session(engine) as db:
+        assert db.query(CalendarEvent).filter_by(linked_task_id=closed["id"]).one().deleted_at is None
+
+
+@pytest.mark.anyio
 async def test_short_registration_password_message_is_localized(account_clients):
     first, _, _ = account_clients
     result = await first.post("/api/v1/auth/register", json={

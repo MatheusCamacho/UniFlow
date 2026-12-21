@@ -134,7 +134,7 @@ class SubjectOut(ORMModel):
 
 
 # --- Tasks ---
-TaskStatus = Literal["pending", "in_progress", "completed"]
+TaskStatus = Literal["pending", "in_progress", "completed", "cancelled", "deadline_closed"]
 TaskPriority = Literal["low", "normal", "high", "urgent"]
 
 
@@ -160,6 +160,11 @@ class TaskUpdate(BaseModel):
     estimated_minutes: int | None = Field(default=None, gt=0, le=1440)
     reminder_minutes: int | None = Field(default=None, ge=0, le=10080)
     sync_due_to_google: bool | None = None
+
+
+class OverdueTaskResolution(BaseModel):
+    status: Literal["completed", "cancelled", "deadline_closed"]
+    expected_due_at: datetime
 
 
 class TaskOut(ORMModel):

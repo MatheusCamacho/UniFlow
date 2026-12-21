@@ -7,7 +7,7 @@ from app.core.config import get_settings
 from app.db.base import ensure_utc, utcnow
 from app.integrations.http_client import request_with_retry
 from app.integrations.web_push import REMINDER_GRACE, devices_for_user, event_reminder_keys, push_configured, queue_push
-from app.models.entities import CalendarEvent, Notification, SyncRun, Task, User
+from app.models.entities import CalendarEvent, Notification, OPEN_TASK_STATUSES, SyncRun, Task, User
 
 logger = logging.getLogger("uniflow.notifier")
 
@@ -63,7 +63,7 @@ def evaluate_deadlines_and_notify(
             .filter(
                 Task.user_id == user_id,
                 Task.deleted_at.is_(None),
-                Task.status != "completed",
+                Task.status.in_(OPEN_TASK_STATUSES),
                 Task.due_at.is_not(None),
             )
             .all()

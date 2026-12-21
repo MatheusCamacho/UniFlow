@@ -107,7 +107,8 @@ def export_data(file_format: Literal["json", "csv", "ics"], user: User = Depends
             component.add("uid", f"{task.id}@uniflow")
             component.add("dtstamp", ensure_utc(task.updated_at) or utcnow())
             component.add("summary", task.title)
-            component.add("status", {"pending": "NEEDS-ACTION", "in_progress": "IN-PROCESS", "completed": "COMPLETED"}[task.status])
+            component.add("status", {"pending": "NEEDS-ACTION", "in_progress": "IN-PROCESS", "completed": "COMPLETED",
+                                     "cancelled": "CANCELLED", "deadline_closed": "CANCELLED"}[task.status])
             if task.due_at:
                 component.add("due", ensure_utc(task.due_at))
             if task.description:

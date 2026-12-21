@@ -10,7 +10,7 @@ from app.core.config import get_settings
 from app.core.security import decrypt_secret
 from app.db.base import ensure_utc, utcnow
 from app.integrations.android_push import native_push_configured, send_native_push
-from app.models.entities import CalendarEvent, Notification, PushDelivery, PushDevice, Task, UserSession
+from app.models.entities import CalendarEvent, Notification, OPEN_TASK_STATUSES, PushDelivery, PushDevice, Task, UserSession
 
 logger = logging.getLogger("uniflow.push")
 REMINDER_GRACE = timedelta(minutes=30)
@@ -105,7 +105,7 @@ def deliver_pending_pushes(db: Session, user_id: str, notification_id: str | Non
             continue
         if not is_test:
             item = db.get(Task, notice.related_task_id) if notice.related_task_id else db.get(CalendarEvent, notice.related_event_id)
-            if not item or item.deleted_at or (isinstance(item, Task) and item.status == "completed"):
+            if not item or item.deleted_at or (isinstance(item, Task) and item.status not in OPEN_TASK_STATUSES):
                 db.delete(delivery)
                 continue
             scheduled = ensure_utc(item.due_at if isinstance(item, Task) else item.start_at)

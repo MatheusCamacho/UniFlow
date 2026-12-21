@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.tasks import _sync_linked_event_for_task
 from app.db.base import Base
-from app.models.entities import CalendarEvent, Task
+from app.models.entities import CalendarEvent, OPEN_TASK_STATUSES, Task
 
 
 def upgrade_schema(engine) -> None:
@@ -40,7 +40,7 @@ def upgrade_schema(engine) -> None:
         if backfill:
             with Session(bind=connection) as db:
                 for task in db.query(Task).filter(or_(
-                    (Task.due_at.is_not(None) & Task.deleted_at.is_(None) & (Task.status != "completed")),
+                    (Task.due_at.is_not(None) & Task.deleted_at.is_(None) & (Task.status.in_(OPEN_TASK_STATUSES))),
                     db.query(CalendarEvent.id).filter(CalendarEvent.linked_task_id == Task.id).exists(),
                 )).yield_per(100):
                     _sync_linked_event_for_task(db, task)
