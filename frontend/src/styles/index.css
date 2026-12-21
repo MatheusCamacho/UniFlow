@@ -22,6 +22,40 @@ body {
 
 h1, h2, .font-editorial { font-family: inherit; letter-spacing: -0.045em; }
 
+html:has(.overdue-dialog) { scrollbar-gutter: stable; }
+html:has(.overdue-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
+
+.overdue-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: 1.25rem;
+  background: var(--color-surface);
+  box-shadow: 0 18px 64px #211d3933;
+}
+
+.overdue-dialog::backdrop {
+  background: #211d3966;
+  touch-action: none;
+}
+
+@media (max-width: 639px) {
+  .overdue-dialog {
+    inset-block-start: auto;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+    padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom));
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+}
+
 @layer components {
   .app-shell { @apply flex min-h-screen; }
   .workspace { @apply mx-auto w-full max-w-[1400px] px-4 pb-28 pt-6 sm:px-8 md:py-10 lg:px-10; }

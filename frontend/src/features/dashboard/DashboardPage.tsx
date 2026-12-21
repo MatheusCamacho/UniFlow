@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Bell, CalendarDays, CalendarOff, Check, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, Ban, Bell, CalendarDays, CalendarOff, Check, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
 import { ApiError, apiFetch, formatDateTime } from "../../lib/api";
 import { effortLabel, instant, subjectLabel, wallTime } from "../../lib/planning";
 import { DashboardData, SyncRun, Task, User } from "../../types";
 
 const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
 const overdueActions = [
-  { status: "completed", label: "Feita com atraso", icon: Check, notice: "Tarefa registrada como feita com atraso." },
-  { status: "cancelled", label: "Cancelar tarefa", icon: X, notice: "Tarefa cancelada." },
-  { status: "deadline_closed", label: "Prazo encerrado", description: "A entrega já foi fechada.", icon: CalendarOff, notice: "Tarefa registrada com prazo encerrado." },
+  { status: "completed", label: "Feita com atraso", icon: Check, color: "bg-accent text-white", notice: "Tarefa registrada como feita com atraso." },
+  { status: "cancelled", label: "Cancelar tarefa", icon: Ban, color: "bg-rose-50 text-danger", notice: "Tarefa cancelada." },
+  { status: "deadline_closed", label: "Prazo encerrado", description: "A entrega já foi fechada.", icon: CalendarOff, color: "bg-accent-soft text-accent", notice: "Tarefa registrada com prazo encerrado." },
 ] as const;
 
 function TaskList({ tasks, zone, empty, onSelect, disabled }: {
@@ -75,14 +76,14 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
         weekly_completed: current.weekly_completed + Number(action.status === "completed"),
       });
       overdueDialog.current?.close();
-      overdueHeading.current?.focus();
+      overdueHeading.current?.focus({ preventScroll: true });
       setNotice(action.notice);
       await load().catch(() => {});
     } catch (err) {
       const message = err instanceof Error ? err.message : "Não foi possível salvar a alteração.";
       if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
         overdueDialog.current?.close();
-        overdueHeading.current?.focus();
+        overdueHeading.current?.focus({ preventScroll: true });
         setNotice(message);
         await load().catch(() => {});
       } else {
@@ -198,23 +199,31 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
         </section>
       </div>
     </>}
-    <dialog ref={overdueDialog} aria-labelledby="overdue-task-title" aria-describedby="overdue-task-due"
-      className="panel w-[calc(100%-2rem)] max-w-md overflow-y-auto p-5 text-ink backdrop:bg-ink/60 sm:p-6"
+    {createPortal(<dialog ref={overdueDialog} aria-labelledby="overdue-task-title" aria-describedby="overdue-task-due"
+      className="overdue-dialog text-ink"
       onCancel={(event) => { if (resolving) event.preventDefault(); }}>
-      <h2 id="overdue-task-title" className="section-heading break-words">{selectedTask?.title}</h2>
-      <p id="overdue-task-due" className="mt-1 text-sm text-muted">Prazo original: {formatDateTime(selectedTask?.due_at ?? null, user.timezone)}</p>
-      <div className="mt-4 grid gap-2">
+      <header className="flex items-start justify-between gap-3 border-b border-line pb-4">
+        <div className="min-w-0">
+          <h2 id="overdue-task-title" className="break-words text-xl font-bold">{selectedTask?.title}</h2>
+          <p id="overdue-task-due" className="mt-1 text-sm text-muted">Prazo original · {formatDateTime(selectedTask?.due_at ?? null, user.timezone)}</p>
+        </div>
+        <button type="button" aria-label="Fechar" autoFocus disabled={resolving}
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-paper text-muted hover:bg-accent-soft hover:text-accent disabled:opacity-50"
+          onClick={() => overdueDialog.current?.close()}><X size={19} aria-hidden="true" /></button>
+      </header>
+      <div className="mt-4 grid gap-2" aria-busy={resolving}>
         {overdueActions.map((action) => <button key={action.status} type="button"
-          className="button min-h-11 !justify-start text-left" disabled={resolving}
+          className={`flex min-h-14 items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm font-semibold transition-colors hover:border-accent hover:bg-accent-soft disabled:opacity-50 ${action.status === "completed" ? "border-transparent bg-accent-soft text-accent" : "border-line bg-surface"}`}
+          disabled={resolving}
           onClick={() => resolveOverdueTask(action)}>
-          <action.icon size={17} className="shrink-0" aria-hidden="true" />
-          <span>{action.label}{"description" in action && <span className="block text-xs font-normal text-muted">{action.description}</span>}</span>
+          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${action.color}`}>
+            <action.icon size={18} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">{action.label}{"description" in action && <span className="block text-xs font-normal text-muted">{action.description}</span>}</span>
+          <ChevronRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
         </button>)}
       </div>
       {resolutionError && <p role="alert" className="notice notice-error mt-3">{resolutionError}</p>}
-      <div className="mt-4 flex justify-end">
-        <button type="button" className="button" autoFocus disabled={resolving} onClick={() => overdueDialog.current?.close()}>Voltar</button>
-      </div>
-    </dialog>
+    </dialog>, document.body)}
   </div>;
 }
