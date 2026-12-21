@@ -1,6 +1,7 @@
 export interface User {
   id: string;
   email: string;
+  email_verified_at?: string | null;
   display_name: string;
   timezone: string;
 }

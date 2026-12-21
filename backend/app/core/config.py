@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     push_fcm_credentials_json: str = Field(default="", repr=False)
     push_fcm_pilot_email: str = Field(default="", repr=False)
 
+    # E-mails transacionais
+    email_smtp_host: str = ""
+    email_smtp_port: int = 465
+    email_smtp_username: str = ""
+    email_smtp_password: str = Field(default="", repr=False)
+    email_from: str = ""
+
     # Conta inicial
     admin_email: str = "estudante@uniflow.local"
     admin_password: str = "uniflow123"

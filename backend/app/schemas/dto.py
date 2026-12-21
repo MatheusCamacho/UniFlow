@@ -60,6 +60,23 @@ class RegisterRequest(AccountSettings):
         return normalize_email(value)
 
 
+class EmailUnlockRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class EmailChangeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class EmailCodeRequest(BaseModel):
+    code: str = Field(pattern=r"^[0-9]{8}$")
+
+
 class DeleteAccountRequest(BaseModel):
     confirmation: Literal["EXCLUIR"]
 
@@ -67,6 +84,7 @@ class DeleteAccountRequest(BaseModel):
 class UserOut(ORMModel):
     id: str
     email: str
+    email_verified_at: datetime | None = None
     display_name: str
     timezone: str
 

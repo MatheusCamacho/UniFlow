@@ -449,3 +449,68 @@ async def test_reminder_options_keep_one_hour_and_notify_at_deadline(account_cli
                 assert db.query(Notification).filter_by(notification_type="task_reminder").count() == 1
             web_push.deliver_pending_pushes(db, user_id)
         assert sent == expected
+
+
+@pytest.mark.anyio
+async def test_email_verification_password_unlock_and_confirmed_change(account_clients, monkeypatch):
+    from app.api.v1.endpoints import auth
+
+    first, other_session, _ = account_clients
+    original = "email-verification@example.com"
+    new_email = "email-replacement@example.com"
+    password = "uma-senha-forte-de-teste"
+    account = await create_account(first, original)
+    assert account.status_code == 201
+    assert account.json()["user"]["email_verified_at"] is None
+    csrf = {"X-CSRF-Token": account.json()["csrf_token"]}
+    other_login = await other_session.post("/api/v1/auth/login", json={"email": original, "password": password})
+    other_csrf = {"X-CSRF-Token": other_login.json()["csrf_token"]}
+    base = "/api/v1/auth/me/email"
+
+    sent = []
+    monkeypatch.setattr(auth, "account_mail_available", lambda: True)
+    monkeypatch.setattr(auth, "send_account_email", lambda *mail: sent.append(mail))
+    values = iter([12345678, 87654321])
+    monkeypatch.setattr(auth, "randbelow", lambda _: next(values))
+
+    assert (await first.get(base)).json()["pending_email"] is None
+    assert (await first.post(base + "/change", json={"email": new_email}, headers=csrf)).status_code == 403
+    assert (await first.post(base + "/unlock", json={"password": "senha-incorreta"}, headers=csrf)).status_code == 403
+    assert (await first.post(base + "/verify", headers=csrf)).status_code == 204
+    assert sent[0][0] == original
+    assert "12345678" in sent[0][2]
+    assert (await first.post(base + "/verify", headers=csrf)).status_code == 429
+    assert (await first.post(base + "/confirm", json={"code": "11111111"}, headers=csrf)).status_code == 400
+    confirmed = await first.post(base + "/confirm", json={"code": "12345678"}, headers=csrf)
+    assert confirmed.json()["email"] == original
+    assert confirmed.json()["email_verified_at"]
+    assert (await first.post(base + "/confirm", json={"code": "12345678"}, headers=csrf)).status_code == 400
+
+    assert (await first.post(base + "/unlock", json={"password": password}, headers=csrf)).status_code == 200
+    assert (await other_session.post(base + "/change", json={"email": new_email}, headers=other_csrf)).status_code == 403
+    assert (await first.post(base + "/change", json={"email": new_email}, headers=csrf)).status_code == 204
+    assert sent[1][0] == new_email
+    assert (await first.get("/api/v1/auth/me")).json()["user"]["email"] == original
+    assert (await first.get(base)).json()["unlock_expires_at"] is None
+    changed = await first.post(base + "/confirm", json={"code": "87654321"}, headers=csrf)
+    assert changed.json()["email"] == new_email
+    assert (await other_session.get("/api/v1/auth/me")).status_code == 401
+    assert sent[2][0] == original
+
+
+@pytest.mark.anyio
+async def test_failed_verification_delivery_leaves_no_confirmation_code(account_clients, monkeypatch):
+    from app.api.v1.endpoints import auth
+
+    first, _, _ = account_clients
+    account = (await create_account(first, "delivery-offline@example.com")).json()
+    csrf = {"X-CSRF-Token": account["csrf_token"]}
+    base = "/api/v1/auth/me/email"
+
+    def unavailable(*_):
+        raise auth.AccountMailError()
+
+    monkeypatch.setattr(auth, "send_account_email", unavailable)
+    assert (await first.post(base + "/verify", headers=csrf)).status_code == 503
+    assert (await first.get(base)).json()["pending_email"] is None
+    assert (await first.get("/api/v1/auth/me")).json()["user"]["email_verified_at"] is None

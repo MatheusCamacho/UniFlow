@@ -1,3 +1,4 @@
+import { SiteFooter } from "../../components/SiteFooter";
 import { FormEvent, useEffect, useState } from "react";
 import { Layers2 } from "lucide-react";
 import { AndroidDownload, AndroidUpdateNotice } from "../../components/AndroidDownload";
@@ -116,6 +117,7 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
           <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
           <AndroidDownload release={androidDownload} />
         </div>
+        <div className="mt-5"><SiteFooter /></div>
       </div>
     </div>
   );

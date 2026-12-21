@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { Bell, BookOpen, CalendarDays, CircleCheck, Ellipsis, History, House, Layers2, LogOut, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { User } from "../types";
+import { SiteFooter } from "./SiteFooter";
 
 const mainItems = [
   { to: "/", label: "Hoje", icon: House },
@@ -84,7 +85,7 @@ export function Layout({ user, onLogout, hasUnread, children }: { user: User; on
           <NavLink to="/" aria-label="UniFlow, início"><Brand /></NavLink>
           <span className="avatar" aria-label={user.display_name}>{initials}</span>
         </header>
-        <main id="main" className={`workspace ${pathname === "/" || pathname === "/calendar" ? "" : "legacy-page"}`} tabIndex={-1}>{children}</main>
+        <main id="main" className={`workspace ${pathname === "/" || pathname === "/calendar" ? "" : "legacy-page"}`} tabIndex={-1}>{children}<div className="mt-10"><SiteFooter /></div></main>
       </div>
 
       <div className="mobile-dock md:hidden">

@@ -1,18 +1,19 @@
 from datetime import timedelta
 import os
-from secrets import compare_digest
+from secrets import compare_digest, randbelow
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete, text
+from sqlalchemy import delete, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import SESSION_COOKIE_NAME, get_current_session, get_current_user
 from app.core.config import get_settings
-from app.core.security import generate_token, hash_password, hash_token, verify_password
-from app.db.base import utcnow
+from app.core.security import decrypt_secret, encrypt_secret, generate_token, hash_password, hash_token, verify_password
+from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
+from app.integrations.account_mail import AccountMailError, account_mail_available, send_account_email
 from app.integrations.google_calendar import is_google_configured
 from app.integrations.google_identity import (
     GOOGLE_SIGN_IN_COOKIE,
@@ -23,8 +24,8 @@ from app.integrations.google_identity import (
     verify_google_identity,
 )
 from app.integrations.http_client import ExternalServiceError
-from app.models.entities import AuthRateLimit, GoogleIdentity, User, UserSession
-from app.schemas.dto import AccountSettings, AuthResponse, DeleteAccountRequest, LoginRequest, RegisterRequest, UserOut, normalize_email
+from app.models.entities import AccountEmailCode, AuthRateLimit, GoogleIdentity, User, UserSession
+from app.schemas.dto import AccountSettings, AuthResponse, DeleteAccountRequest, EmailChangeRequest, EmailCodeRequest, EmailUnlockRequest, LoginRequest, RegisterRequest, UserOut, normalize_email
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
 
@@ -164,6 +165,8 @@ def complete_google_sign_in(request: Request, db: Session, state: str, code: str
 
     if user is None or not user.is_active:
         return redirect("error")
+    if user.email == email and not user.email_verified_at:
+        user.email_verified_at = utcnow()
     response = redirect()
     start_session(response, db, user)
     return response
@@ -196,3 +199,133 @@ def delete_account(payload: DeleteAccountRequest, response: Response,
     db.delete(user)
     db.commit()
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+
+
+def _lock_email_account(db: Session, session: UserSession) -> User:
+    user = db.query(User).filter_by(id=session.user_id, is_active=True).with_for_update().first()
+    db.refresh(session, with_for_update=True)
+    if not user or session.revoked_at or ensure_utc(session.expires_at) <= utcnow():
+        raise HTTPException(401, "Sua sessão expirou. Entre novamente.")
+    return user
+
+
+def _check_email_grant(session: UserSession) -> bool:
+    return session.email_change_until is not None and ensure_utc(session.email_change_until) > utcnow()
+
+
+@router.get("/me/email")
+def email_status(session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    pending = db.get(AccountEmailCode, session.user_id)
+    return {
+        "delivery_available": account_mail_available(),
+        "password_account": db.query(GoogleIdentity.subject).filter_by(user_id=session.user_id).first() is None,
+        "unlock_expires_at": ensure_utc(session.email_change_until) if _check_email_grant(session) else None,
+        "pending_email": pending.target_email if pending and ensure_utc(pending.expires_at) > utcnow() and pending.attempts < 5 else None,
+    }
+
+
+@router.post("/me/email/unlock")
+def unlock_email(payload: EmailUnlockRequest, request: Request,
+                 session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    throttle_auth(request, db, "email_unlock", 8)
+    user = _lock_email_account(db, session)
+    if db.query(GoogleIdentity.subject).filter_by(user_id=user.id).first():
+        raise HTTPException(409, "Esta conta entra com Google e não tem uma senha do UniFlow.")
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(403, "A senha atual está incorreta.")
+    expires_at = utcnow() + timedelta(minutes=10)
+    session.email_change_until = expires_at
+    db.commit()
+    return {"unlock_expires_at": expires_at}
+
+
+def _send_email_code(db: Session, user: User, target: str) -> None:
+    now = utcnow()
+    pending = db.get(AccountEmailCode, user.id)
+    if pending and ensure_utc(pending.sent_at) > now - timedelta(minutes=1):
+        raise HTTPException(429, "Aguarde um minuto antes de pedir outro código.")
+    code = f"{randbelow(100_000_000):08}"
+    try:
+        send_account_email(
+            target, "Confirme seu e-mail no UniFlow",
+            f"Seu código de confirmação é {code}.\n\nDigite-o em Minha conta. Ele vale por 15 minutos.",
+        )
+    except AccountMailError:
+        raise HTTPException(503, "O UniFlow não conseguiu enviar o código. Tente novamente mais tarde.") from None
+    if pending is None:
+        pending = AccountEmailCode(user_id=user.id)
+        db.add(pending)
+    pending.original_email = user.email
+    pending.target_email = target
+    pending.encrypted_code = encrypt_secret(code)
+    pending.sent_at = now
+    pending.expires_at = now + timedelta(minutes=15)
+    pending.attempts = 0
+
+
+@router.post("/me/email/verify", status_code=204)
+def request_email_verification(request: Request, session: UserSession = Depends(get_current_session),
+                               db: Session = Depends(get_db)):
+    throttle_auth(request, db, "email_delivery", 8)
+    user = _lock_email_account(db, session)
+    if user.email_verified_at:
+        raise HTTPException(409, "Seu e-mail já foi confirmado.")
+    _send_email_code(db, user, user.email)
+    db.commit()
+
+
+@router.post("/me/email/change", status_code=204)
+def request_email_change(payload: EmailChangeRequest, request: Request,
+                         session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    throttle_auth(request, db, "email_delivery", 8)
+    user = _lock_email_account(db, session)
+    if not _check_email_grant(session):
+        raise HTTPException(403, "Digite a senha atual para liberar a troca de e-mail.")
+    if payload.email == user.email:
+        raise HTTPException(422, "Digite um endereço diferente do e-mail atual.")
+    ensure_public_email(payload.email)
+    if db.query(User.id).filter_by(email=payload.email).first():
+        raise HTTPException(409, "Este e-mail já está em uso.")
+    _send_email_code(db, user, payload.email)
+    session.email_change_until = None
+    db.commit()
+
+
+@router.post("/me/email/confirm", response_model=UserOut)
+def confirm_email(payload: EmailCodeRequest, request: Request,
+                  session: UserSession = Depends(get_current_session), db: Session = Depends(get_db)):
+    throttle_auth(request, db, "email_confirmation", 25)
+    user = _lock_email_account(db, session)
+    pending = db.get(AccountEmailCode, user.id)
+    now = utcnow()
+    if not pending or pending.original_email != user.email or ensure_utc(pending.expires_at) <= now or pending.attempts >= 5:
+        raise HTTPException(400, "O código expirou ou não pode mais ser usado. Peça um novo.")
+    if not compare_digest(payload.code, decrypt_secret(pending.encrypted_code)):
+        pending.attempts += 1
+        db.commit()
+        raise HTTPException(400, "Código incorreto.")
+
+    previous_email = user.email if user.email_verified_at and user.email != pending.target_email else None
+    if user.email != pending.target_email:
+        ensure_public_email(pending.target_email)
+        db.execute(update(UserSession).where(
+            UserSession.user_id == user.id,
+            UserSession.id != session.id,
+            UserSession.revoked_at.is_(None),
+        ).values(revoked_at=now, email_change_until=None))
+    user.email = pending.target_email
+    user.email_verified_at = now
+    session.email_change_until = None
+    db.delete(pending)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Este e-mail já está em uso.") from None
+    if previous_email:
+        try:
+            send_account_email(previous_email, "Seu e-mail no UniFlow foi alterado",
+                               "O endereço usado para entrar na sua conta do UniFlow foi alterado.")
+        except AccountMailError:
+            pass
+    return user

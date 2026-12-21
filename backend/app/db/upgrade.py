@@ -8,6 +8,8 @@ from app.models.entities import CalendarEvent, Task
 
 def upgrade_schema(engine) -> None:
     additions = {
+        "users": {"email_verified_at": "TIMESTAMP WITH TIME ZONE"},
+        "user_sessions": {"email_change_until": "TIMESTAMP WITH TIME ZONE"},
         "subjects": {"institution": "VARCHAR(120)"},
         "push_devices": {"transport": "VARCHAR(12) NOT NULL DEFAULT 'web'", "fcm_token_hash": "VARCHAR(64)"},
         "tasks": {"reminder_minutes": "INTEGER"},
