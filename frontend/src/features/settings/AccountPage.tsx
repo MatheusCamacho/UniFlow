@@ -1,4 +1,6 @@
 import { FormEvent, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowUpRight, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { AndroidDownload } from "../../components/AndroidDownload";
 import { apiFetch } from "../../lib/api";
@@ -56,6 +58,7 @@ export function AccountPage({ user, onSaved, onDeleted, androidDownload }: {
     <section className="max-w-xl space-y-5">
       <h1 className="page-heading">Minha conta</h1>
       <form className="panel space-y-4 p-5 sm:p-6" onSubmit={save}>
+        <h2 className="section-title"><span className="section-icon"><UserRound size={17} aria-hidden="true" /></span>Perfil</h2>
         <label className="block text-sm font-semibold">Nome
           <input className="field mt-1.5" value={displayName} onChange={(e) => setDisplayName(e.target.value)}
             required minLength={2} maxLength={120} autoComplete="name" />
@@ -72,16 +75,19 @@ export function AccountPage({ user, onSaved, onDeleted, androidDownload }: {
         <button type="submit" disabled={saving} className="button button-primary">{saving ? "Salvando…" : "Salvar configurações"}</button>
       </form>
       <AccountEmail key={user.id} user={user} onSaved={onSaved} />
-      <Link to="/integrations" className="button">Gerenciar Google Calendar e outras integrações</Link>
-      <section className="panel p-5">
-        <button type="button" className="button text-danger" onClick={() => {
+      <Link to="/integrations" className="panel flex min-h-14 items-center gap-3 px-4 py-2 text-sm font-semibold hover:text-accent">
+        <span className="section-icon"><SlidersHorizontal size={18} aria-hidden="true" /></span>
+        <span className="min-w-0 flex-1">Google Calendar e integrações</span><ArrowUpRight size={17} className="shrink-0 text-accent" aria-hidden="true" />
+      </Link>
+      <section className="panel border-rose-200 p-5">
+        <button type="button" className="button !border-rose-200 !text-danger hover:!bg-rose-50" onClick={() => {
           setConfirmation("");
           setDeleteError("");
           deleteDialog.current?.showModal();
-        }}>Excluir conta</button>
+        }}><Trash2 size={17} aria-hidden="true" />Excluir conta</button>
       </section>
-      <dialog ref={deleteDialog} aria-labelledby="delete-account-title" aria-describedby="delete-account-copy"
-        className="panel w-[calc(100%-2rem)] max-w-md p-5 text-ink backdrop:bg-ink/60 sm:p-6"
+      {createPortal(<dialog ref={deleteDialog} aria-labelledby="delete-account-title" aria-describedby="delete-account-copy"
+        className="fixed-dialog text-ink"
         onCancel={(event) => { if (deleting) event.preventDefault(); }}>
         <h2 id="delete-account-title" className="section-heading">Tem certeza de que quer excluir a conta?</h2>
         <p id="delete-account-copy" className="mt-2 text-sm text-muted">
@@ -94,12 +100,12 @@ export function AccountPage({ user, onSaved, onDeleted, androidDownload }: {
           {deleteError && <p role="alert" className="notice notice-error">{deleteError}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="button" autoFocus disabled={deleting} onClick={() => deleteDialog.current?.close()}>Cancelar</button>
-            <button type="submit" className="button text-danger" disabled={confirmation !== "EXCLUIR" || deleting}>
+            <button type="submit" className="button !border-rose-200 !text-danger hover:!bg-rose-50" disabled={confirmation !== "EXCLUIR" || deleting}>
               {deleting ? "Excluindo…" : "Excluir minha conta"}
             </button>
           </div>
         </form>
-      </dialog>
+      </dialog>, document.body)}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
         <AndroidDownload release={androidDownload} />

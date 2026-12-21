@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, Check, RefreshCw } from "lucide-react";
+import { Bell, Check, ChevronDown, RefreshCw, Settings2 } from "lucide-react";
 import { AndroidPushControls } from "../../components/AndroidPushControls";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { NotificationItem, SyncRun, User } from "../../types";
 
 export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNoticesChanged: () => void }) {
   const [items, setItems] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
 
@@ -15,7 +16,7 @@ export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNo
   }
 
   useEffect(() => {
-    load().catch((err: Error) => setFeedback({ message: err.message, error: true }));
+    load().catch((err: Error) => setFeedback({ message: err.message, error: true })).finally(() => setLoading(false));
   }, []);
 
   async function handleCheckNow() {
@@ -44,64 +45,60 @@ export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNo
   }
 
   return (
-    <div className="space-y-8">
-      <header className="pb-5 border-b border-line flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="page-heading">Avisos</h1>
-        </div>
-        <button
-          onClick={handleCheckNow}
-          disabled={checking}
-          className="button"
-        >
-          <RefreshCw className={`w-4 h-4 ${checking ? "animate-spin" : ""}`} />
-          Verificar prazos
+    <div className="space-y-5">
+      <header className="page-header">
+        <h1 className="page-heading">Avisos</h1>
+        <button type="button" onClick={handleCheckNow} disabled={checking} className="button">
+          <RefreshCw size={16} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+          {checking ? "Verificando…" : "Verificar prazos"}
         </button>
       </header>
-
-      <AndroidPushControls userId={user.id} onTestSent={() => {
-        onNoticesChanged();
-        void load().catch(() => {});
-      }} />
-      {feedback && <p role="status" className={`notice ${feedback.error ? "notice-error" : ""}`}>{feedback.message}</p>}
-      <div className="panel divide-y divide-line">
-        {items.length === 0 ? (
-          <div className="p-6 text-sm text-muted flex items-center gap-2">
-            <Bell className="w-4 h-4" />
-            Nenhuma notificação gerada até o momento.
-          </div>
+      {feedback && <p role={feedback.error ? "alert" : "status"} className={`notice ${feedback.error ? "notice-error" : ""}`}>{feedback.message}</p>}
+      <section className="panel overflow-hidden" aria-label="Lista de avisos" aria-busy={loading}>
+        {loading ? <p className="p-5 text-sm text-muted" role="status">Carregando avisos…</p> : items.length ? (
+          <ul className="divide-y divide-line">
+            {items.map((item) => (
+              <li key={item.id} className={`flex min-w-0 items-start gap-3 p-3.5 sm:p-4 ${item.read_at ? "" : "bg-[#f8f5ff]"}`}>
+                <span className={`section-icon ${item.read_at ? "!bg-paper !text-muted" : ""}`}><Bell size={17} aria-hidden="true" /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <h2 className="min-w-0 break-words text-sm font-bold tracking-normal">{item.title}</h2>
+                    {!item.read_at && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent">Novo</span>}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted">{item.body}</p>
+                  <p className="mt-1.5 text-xs text-muted">
+                    {formatDateTime(item.created_at, user.timezone)}
+                    {item.webhook_sent ? " · Enviado ao Webhook" : ""}
+                  </p>
+                  {(!item.read_at || item.related_task_id || item.related_event_id) && <div className="-ml-2 mt-1 flex flex-wrap gap-x-1">
+                    {item.related_task_id && <Link className="quiet-link" to={`/tasks?task=${item.related_task_id}`}
+                      onClick={() => { if (!item.read_at) void markRead(item.id); }}>Abrir tarefa</Link>}
+                    {item.related_event_id && <Link className="quiet-link" to={`/calendar?event=${item.related_event_id}`}
+                      onClick={() => { if (!item.read_at) void markRead(item.id); }}>Abrir na agenda</Link>}
+                    {!item.read_at && <button type="button" className="quiet-link" onClick={() => markRead(item.id)}><Check size={16} aria-hidden="true" />Marcar como lido</button>}
+                  </div>}
+                </div>
+              </li>
+            ))}
+          </ul>
         ) : (
-          items.map((n) => (
-            <div
-              key={n.id}
-              className={`p-4 flex items-start justify-between gap-4 ${
-                n.read_at ? "opacity-65" : ""
-              }`}
-            >
-              <div>
-                <p className="text-sm font-medium text-ink">{n.title}</p>
-                <p className="text-xs text-muted mt-1">{n.body}</p>
-                {n.related_task_id && <Link className="mt-2 inline-block text-xs font-semibold text-accent hover:underline"
-                  to={`/tasks?task=${n.related_task_id}`} onClick={() => { if (!n.read_at) void markRead(n.id); }}>Abrir tarefa</Link>}
-                {n.related_event_id && <Link className="mt-2 inline-block text-xs font-semibold text-accent hover:underline"
-                  to={`/calendar?event=${n.related_event_id}`} onClick={() => { if (!n.read_at) void markRead(n.id); }}>Abrir na agenda</Link>}
-                <p className="text-[11px] text-muted mt-1.5">
-                  {formatDateTime(n.created_at, user.timezone)}
-                  {n.webhook_sent ? " · Enviado ao Webhook" : ""}
-                </p>
-              </div>
-              {!n.read_at && (
-                <button
-                  onClick={() => markRead(n.id)}
-                  className="inline-flex items-center gap-1 text-xs text-accent hover:underline shrink-0"
-                >
-                  <Check className="w-3.5 h-3.5" /> Marcar lida
-                </button>
-              )}
-            </div>
-          ))
+          <div className="flex items-center gap-3 p-5 text-sm text-muted">
+            <span className="section-icon"><Bell size={18} aria-hidden="true" /></span>
+            {feedback?.error ? "Nenhum aviso disponível." : "Nenhum aviso por enquanto."}
+          </div>
         )}
-      </div>
+      </section>
+      <details className="group">
+        <summary className="filter-trigger w-fit"><Settings2 size={17} aria-hidden="true" /> Configurar lembretes
+          <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="mt-3">
+          <AndroidPushControls userId={user.id} onTestSent={() => {
+            onNoticesChanged();
+            void load().catch(() => {});
+          }} />
+        </div>
+      </details>
     </div>
   );
 }

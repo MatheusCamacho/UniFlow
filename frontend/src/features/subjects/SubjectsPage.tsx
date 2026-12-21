@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Archive, Pencil, Plus, RotateCcw } from "lucide-react";
+import { Archive, BookOpen, Pencil, Plus, RotateCcw, Search } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import { matches, subjectLabel } from "../../lib/planning";
 import { Subject } from "../../types";
@@ -76,7 +76,7 @@ export function SubjectsPage() {
       {notice && <p className="notice" role="status">{notice}</p>}
       <form ref={editor} onSubmit={save} className="panel space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="section-heading">{editing ? "Editar disciplina" : "Nova disciplina"}</h2>
+          <h2 className="section-title"><span className="section-icon"><BookOpen size={18} aria-hidden="true" /></span>{editing ? "Editar disciplina" : "Nova disciplina"}</h2>
           {editing && <button type="button" className="button" onClick={reset}>Cancelar edição</button>}
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -99,9 +99,14 @@ export function SubjectsPage() {
       </form>
 
       <div className="flex flex-wrap items-center gap-2">
-        <input className="field min-w-48 flex-1" type="search" aria-label="Buscar disciplinas" placeholder="Buscar disciplinas" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <button type="button" className="choice" aria-pressed={!archived} onClick={() => setArchived(false)}>Ativas</button>
-        <button type="button" className="choice" aria-pressed={archived} onClick={() => setArchived(true)}>Arquivadas</button>
+        <label className="relative min-w-0 flex-1 basis-52">
+          <Search size={17} className="pointer-events-none absolute left-3 top-3.5 text-muted" aria-hidden="true" />
+          <input className="field !pl-10" type="search" aria-label="Buscar disciplinas" placeholder="Buscar disciplinas" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <div className="segmented" role="group" aria-label="Estado das disciplinas">
+          <button type="button" className="choice" aria-pressed={!archived} onClick={() => setArchived(false)}>Ativas</button>
+          <button type="button" className="choice" aria-pressed={archived} onClick={() => setArchived(true)}>Arquivadas</button>
+        </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {!visible.length && !error && <p className="panel p-5 text-sm text-muted">Nenhuma disciplina encontrada.</p>}
@@ -111,7 +116,7 @@ export function SubjectsPage() {
             <p className="text-xs text-muted">{[subject.institution, subject.term, subject.code, subject.professor].filter(Boolean).join(" · ")}</p>
             {subject.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{subject.description}</p>}
           </div>
-          <div className="flex shrink-0">
+          <div className="flex shrink-0 gap-1">
             <button type="button" className="icon-button" onClick={() => open(subject)} aria-label={`Editar ${subject.name}`}><Pencil size={16} /></button>
             <button type="button" className="icon-button" disabled={saving} aria-label={`${archived ? "Restaurar" : "Arquivar"} ${subject.name}`}
               onClick={() => perform(() => apiFetch(`/subjects/${subject.id}`, {

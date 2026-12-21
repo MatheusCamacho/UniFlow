@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { addCalendarDays, effortLabel, instant, subjectLabel, wallTime } from "../../lib/planning";
 import { CalendarEvent } from "../../types";
@@ -55,19 +56,22 @@ export function WeekAgenda({ day, zone, events, occupancy, select, open, move }:
 }) {
   const week = addCalendarDays(day, -((new Date(day + "T00:00Z").getUTCDay() + 6) % 7));
   const days = Array.from({ length: 7 }, (_, index) => addCalendarDays(week, index));
+  const format = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+  const interval = `${format.format(new Date(week + "T00:00Z"))} – ${format.format(new Date(days[6] + "T00:00Z"))}`;
   const columns = days.map((date) => dayIntervals(events, date, zone));
   const spans = columns.flat();
   const startHour = Math.min(7, ...spans.map((span) => Math.floor(span.start / 60)));
   const endHour = Math.max(22, ...spans.map((span) => Math.ceil(span.end / 60)));
   const hours = Array.from({ length: endHour - startHour }, (_, index) => startHour + index);
   return <div className="space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <button type="button" className="button" onClick={() => move(addCalendarDays(day, -7))}>Semana anterior</button>
-      <button type="button" className="button" onClick={() => move(addCalendarDays(day, 7))}>Próxima semana</button>
+    <div className="flex items-center justify-between gap-2">
+      <button type="button" className="icon-button" aria-label="Semana anterior" onClick={() => move(addCalendarDays(day, -7))}><ChevronLeft size={18} /></button>
+      <p className="text-center text-sm font-semibold text-ink" aria-live="polite">{interval}</p>
+      <button type="button" className="icon-button" aria-label="Próxima semana" onClick={() => move(addCalendarDays(day, 7))}><ChevronRight size={18} /></button>
     </div>
     <div className="overflow-x-auto rounded-lg border border-line" tabIndex={0} aria-label="Grade de horários da semana. Role para ver os outros dias.">
       <div className="grid min-w-[900px] grid-cols-[56px_repeat(7,minmax(0,1fr))]">
-        <div aria-hidden="true" className="border-b border-line bg-paper" />
+        <div aria-hidden="true" className="sticky left-0 z-10 border-b border-line bg-paper" />
         {days.map((date) => {
           const deadlines = dayDeadlines(events, date, zone);
           const occupied = dayIntervals(occupancy, date, zone);
@@ -87,7 +91,7 @@ export function WeekAgenda({ day, zone, events, occupancy, select, open, move }:
               : <button key={event.id} type="button" className="mt-1 block w-full rounded bg-accent-soft p-1 text-start text-xs" onClick={() => open(event)}>{event.title}</button>)}
           </div>;
         })}
-        <div aria-hidden="true">{hours.map((hour) => <div key={hour} className="px-2 text-xs text-muted" style={{ height: hourHeight }}>{String(hour).padStart(2, "0")}:00</div>)}</div>
+        <div aria-hidden="true" className="sticky left-0 z-10 bg-surface">{hours.map((hour) => <div key={hour} className="px-2 text-xs text-muted" style={{ height: hourHeight }}>{String(hour).padStart(2, "0")}:00</div>)}</div>
         {columns.map((column, dayIndex) => {
           const laneEnds: number[] = [];
           const positioned = column.map((block) => {

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Check, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { addCalendarDays, atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
@@ -17,6 +17,10 @@ const empty = {
 
 function isOpen(task: Task) {
   return task.status === "pending" || task.status === "in_progress";
+}
+
+function isOverdue(task: Task) {
+  return isOpen(task) && !!task.due_at && +instant(task.due_at) < Date.now();
 }
 
 function taskStatusLabel(task: Task) {
@@ -162,7 +166,7 @@ export function TasksPage({ user }: { user: User }) {
     switch (filter) {
       case "all": return true;
       case "open": return isOpen(task);
-      case "overdue": return isOpen(task) && !!task.due_at && +instant(task.due_at) < Date.now();
+      case "overdue": return isOverdue(task);
       case "closed": return task.status === "cancelled" || task.status === "deadline_closed";
       default: return task.status === filter;
     }
@@ -177,6 +181,8 @@ export function TasksPage({ user }: { user: User }) {
       && (!period || (period === "today" && date === today) || (period === "week" && date >= today && date <= addCalendarDays(today, 6)) || (period === "none" && !date))
       && matches(query, task.title, task.description, task.subject && subjectLabel(task.subject));
   });
+
+  const advancedCount = [institution, discipline, start, end, period, priority].filter(Boolean).length;
 
   return (
     <div className="space-y-5">
@@ -195,7 +201,7 @@ export function TasksPage({ user }: { user: User }) {
           }}>Cancelar edição</button>}
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <label className="form-label min-w-[220px] flex-1">Título
+          <label className="form-label w-full sm:min-w-0 sm:flex-1">Título
             <input ref={titleRef} className="field" required minLength={2} maxLength={200} value={form.title}
               placeholder="Ex.: revisar os exercícios de Redes" onChange={(e) => patch({ title: e.target.value })} />
           </label>
@@ -249,66 +255,87 @@ export function TasksPage({ user }: { user: User }) {
           </div>
         </>}
       </form>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-        <input className="field" type="search" aria-label="Buscar tarefas" placeholder="Buscar tarefas" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select className="field" aria-label="Estado das tarefas" value={filter} onChange={(e) => {
-          const next = new URLSearchParams(params);
-          next.set("status", e.target.value);
-          setParams(next, { replace: true });
-        }}>
-          <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Concluídas</option>
-          <option value="closed">Encerradas</option><option value="all">Todos os estados</option>
-        </select>
-        <select className="field" aria-label="Instituição das tarefas" value={institution} onChange={(e) => setInstitution(e.target.value)}>
-          <option value="">Todas as instituições</option>
-          {[...new Set(subjects.flatMap((subject) => subject.institution ? [subject.institution] : []))].map((name) => <option key={name}>{name}</option>)}
-        </select>
-        <select className="field" aria-label="Prioridade das tarefas" value={priority} onChange={(e) => setPriority(e.target.value)}>
-          <option value="">Todas as prioridades</option>
-          {Object.entries(priorities).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-        <select className="field" aria-label="Período das tarefas" value={period} onChange={(e) => setPeriod(e.target.value)}>
-          <option value="">Qualquer prazo</option><option value="today">Hoje</option><option value="week">Próximos 7 dias</option><option value="none">Sem prazo</option>
-        </select>
-      </div>
-
-      <details>
-        <summary className="cursor-pointer text-sm font-semibold text-accent">Filtrar por disciplina ou intervalo</summary>
-        <div className="mt-2 grid gap-2 sm:grid-cols-3">
-          <label className="form-label">Disciplina<select className="field" value={discipline} onChange={(e) => setDiscipline(e.target.value)}>
-            <option value="">Todas</option>
-            {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subjectLabel(subject)}</option>)}
-          </select></label>
-          <label className="form-label">A partir de<input className="field" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
-          <label className="form-label">Até<input className="field" type="date" min={start || undefined} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+      <div className="panel space-y-3 p-3 sm:p-4">
+        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)]">
+          <label className="relative min-w-0">
+            <Search size={17} className="pointer-events-none absolute left-3 top-3.5 text-muted" aria-hidden="true" />
+            <input className="field !pl-10" type="search" aria-label="Buscar tarefas" placeholder="Buscar tarefas" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <select className="field" aria-label="Estado das tarefas" value={filter} onChange={(e) => {
+            const next = new URLSearchParams(params);
+            next.set("status", e.target.value);
+            setParams(next, { replace: true });
+          }}>
+            <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Concluídas</option>
+            <option value="closed">Encerradas</option><option value="all">Todos os estados</option>
+          </select>
         </div>
-      </details>
+        <details className="group">
+          <summary className="filter-trigger w-fit">
+            <SlidersHorizontal size={16} aria-hidden="true" /> Filtros{advancedCount > 0 && ` (${advancedCount})`}
+            <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="form-label">Instituição
+              <select className="field" aria-label="Instituição das tarefas" value={institution} onChange={(e) => setInstitution(e.target.value)}>
+                <option value="">Todas as instituições</option>
+                {[...new Set(subjects.flatMap((subject) => subject.institution ? [subject.institution] : []))].map((name) => <option key={name}>{name}</option>)}
+              </select>
+            </label>
+            <label className="form-label">Disciplina
+              <select className="field" value={discipline} onChange={(e) => setDiscipline(e.target.value)}>
+                <option value="">Todas</option>
+                {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subjectLabel(subject)}</option>)}
+              </select>
+            </label>
+            <label className="form-label">Prioridade
+              <select className="field" aria-label="Prioridade das tarefas" value={priority} onChange={(e) => setPriority(e.target.value)}>
+                <option value="">Todas as prioridades</option>
+                {Object.entries(priorities).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="form-label">Período
+              <select className="field" aria-label="Período das tarefas" value={period} onChange={(e) => setPeriod(e.target.value)}>
+                <option value="">Qualquer prazo</option><option value="today">Hoje</option><option value="week">Próximos 7 dias</option><option value="none">Sem prazo</option>
+              </select>
+            </label>
+            <label className="form-label">A partir de<input className="field" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+            <label className="form-label">Até<input className="field" type="date" min={start || undefined} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+          </div>
+          {!!advancedCount && <button type="button" className="quiet-link mt-2" onClick={() => {
+            setInstitution(""); setDiscipline(""); setPriority(""); setPeriod(""); setStart(""); setEnd("");
+          }}>Limpar filtros</button>}
+        </details>
+      </div>
       <section className="panel divide-y divide-line" aria-label="Lista de tarefas">
         {loading ? <p className="p-5 text-sm text-muted">Carregando tarefas…</p> : !visible.length ? <p className="p-5 text-sm text-muted">Nenhuma tarefa com esses filtros.</p> :
-          visible.map((task) => <article key={task.id} className="p-4">
-            <div className="flex items-start gap-3">
-              <button type="button" disabled={saving} className="icon-button shrink-0" aria-label={isOpen(task) ? `Concluir ${task.title}` : `Reabrir ${task.title}`}
-                onClick={() => changeStatus(task)}>
-                {isOpen(task) || task.status === "completed" ? <Check size={17} className={task.status === "completed" ? "text-success" : "text-muted"} /> : <RotateCcw size={17} />}
-              </button>
-              <div className="min-w-0 flex-1">
-                <button type="button" onClick={() => edit(task)} className="break-words text-left text-sm font-bold hover:text-accent">{task.title}</button>
-                <p className="mt-1 text-xs text-muted" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 7 } : undefined}>
-                  {[task.subject ? subjectLabel(task.subject) : "Sem disciplina", taskStatusLabel(task), priorities[task.priority],
-                    formatDateTime(task.due_at, user.timezone), task.estimated_minutes && effortLabel(task.estimated_minutes),
-                    task.due_at && task.sync_due_to_google && "Google Calendar"].filter(Boolean).join(" · ")}
-                </p>
-                {task.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{task.description}</p>}
-                {task.due_at && isOpen(task) && <button type="button" disabled={saving}
-                  className="mt-1 min-h-9 text-xs font-semibold text-accent hover:underline" onClick={() => postpone(task)}>Adiar 1 dia</button>}
+          visible.map((task) => <article key={task.id} className="flex min-w-0 items-start gap-3 p-3 sm:p-4">
+            <button type="button" disabled={saving} className="icon-button" aria-label={isOpen(task) ? `Concluir ${task.title}` : `Reabrir ${task.title}`}
+              onClick={() => changeStatus(task)}>
+              {isOpen(task) || task.status === "completed" ? <Check size={18} className={task.status === "completed" ? "text-success" : "text-muted"} /> : <RotateCcw size={17} />}
+            </button>
+            <div className="min-w-0 flex-1">
+              <button type="button" onClick={() => edit(task)} aria-label={`Editar ${task.title}`}
+                className="min-h-8 max-w-full break-words text-left font-bold hover:text-accent">{task.title}</button>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
+                <span className={`rounded-full px-2 py-1 font-semibold ${isOverdue(task) ? "bg-rose-50 text-danger" : task.status === "completed" ? "bg-emerald-50 text-success" : "bg-paper text-muted"}`}>
+                  {isOverdue(task) ? "Atrasada" : taskStatusLabel(task)}
+                </span>
+                {task.due_at && <span className="inline-flex items-center gap-1 font-semibold text-ink"><CalendarDays size={14} aria-hidden="true" />{formatDateTime(task.due_at, user.timezone)}</span>}
               </div>
-              <button type="button" className="icon-button" aria-label={`Editar ${task.title}`} onClick={() => edit(task)}><Pencil size={16} /></button>
-              <button type="button" className="icon-button hover:text-danger" disabled={saving} aria-label={`Mover ${task.title} para a lixeira`} onClick={() =>
-                mutate(() => apiFetch(`/tasks/${task.id}`, { method: "DELETE" }), "Tarefa movida para a lixeira.",
-                  { path: `/tasks/${task.id}/restore`, init: { method: "POST" } }, () => {
-                    if (editing?.id === task.id) setEditing(null);
-                  })}><Trash2 size={16} /></button>
+              <p className="mt-2 break-words text-xs text-muted" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 7 } : undefined}>
+                {[task.subject ? subjectLabel(task.subject) : "Sem disciplina", priorities[task.priority],
+                  task.estimated_minutes && effortLabel(task.estimated_minutes), task.due_at && task.sync_due_to_google && "Google Calendar"].filter(Boolean).join(" · ")}
+              </p>
+              {task.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{task.description}</p>}
+              {task.due_at && isOpen(task) && <button type="button" disabled={saving}
+                className="mt-1 min-h-11 text-sm font-semibold text-accent hover:underline" onClick={() => postpone(task)}>Adiar 1 dia</button>}
             </div>
+            <button type="button" className="icon-button hover:text-danger" disabled={saving} aria-label={`Mover ${task.title} para a lixeira`} onClick={() =>
+              mutate(() => apiFetch(`/tasks/${task.id}`, { method: "DELETE" }), "Tarefa movida para a lixeira.",
+                { path: `/tasks/${task.id}/restore`, init: { method: "POST" } }, () => {
+                  if (editing?.id === task.id) setEditing(null);
+                })}><Trash2 size={16} /></button>
           </article>)}
       </section>
     </div>

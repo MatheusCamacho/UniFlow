@@ -25,7 +25,7 @@ function UnreadDot() {
 function NavigationLinks({ items, hasUnread }: { items: typeof mainItems; hasUnread?: boolean }) {
   return items.map(({ to, label, icon: Icon }) => (
     <NavLink key={to} to={to} end={to === "/"} className="nav-link">
-      <span className="relative shrink-0">
+      <span className="nav-icon relative shrink-0">
         <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
         {to === "/notifications" && hasUnread && <UnreadDot />}
       </span>
@@ -83,7 +83,7 @@ export function Layout({ user, onLogout, hasUnread, children }: { user: User; on
       <div className="min-w-0 flex-1">
         <header className="mobile-header md:hidden">
           <NavLink to="/" aria-label="UniFlow, início"><Brand /></NavLink>
-          <span className="avatar" aria-label={user.display_name}>{initials}</span>
+          <NavLink to="/account" className="avatar h-11 w-11 hover:bg-line" aria-label={`Minha conta, ${user.display_name}`}>{initials}</NavLink>
         </header>
         <main id="main" className={`workspace ${pathname === "/" || pathname === "/calendar" ? "" : "legacy-page"}`} tabIndex={-1}>{children}<div className="mt-10"><SiteFooter /></div></main>
       </div>
@@ -100,7 +100,7 @@ export function Layout({ user, onLogout, hasUnread, children }: { user: User; on
           <button type="button" id="mobile-more" className={`nav-link ${extraActive || expanded ? "active" : ""}`}
             aria-expanded={expanded} aria-controls={expanded ? "mobile-extra" : undefined}
             onClick={() => setExpandedPath(expanded ? null : pathname)}>
-            <span className="relative">
+            <span className="nav-icon relative">
               {expanded ? <X size={19} aria-hidden="true" /> : <Ellipsis size={19} aria-hidden="true" />}
               {hasUnread && <UnreadDot />}
             </span>

@@ -22,10 +22,10 @@ body {
 
 h1, h2, .font-editorial { font-family: inherit; letter-spacing: -0.045em; }
 
-html:has(.overdue-dialog) { scrollbar-gutter: stable; }
-html:has(.overdue-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
+html:has(.fixed-dialog) { scrollbar-gutter: stable; }
+html:has(.fixed-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 
-.overdue-dialog {
+.fixed-dialog {
   position: fixed;
   inset: 0;
   margin: auto;
@@ -40,13 +40,13 @@ html:has(.overdue-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
   box-shadow: 0 18px 64px #211d3933;
 }
 
-.overdue-dialog::backdrop {
+.fixed-dialog::backdrop {
   background: #211d3966;
   touch-action: none;
 }
 
 @media (max-width: 639px) {
-  .overdue-dialog {
+  .fixed-dialog {
     inset-block-start: auto;
     width: 100%;
     max-width: none;
@@ -68,7 +68,7 @@ html:has(.overdue-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
   .nav-link { @apply flex min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors; }
   .sidebar .nav-link { color: #d0cbe1; }
   .sidebar .nav-link:hover { background: #302849; color: white; }
-  .sidebar .nav-link[aria-current] { background: #413569; color: #fff; }
+  .sidebar .nav-link[aria-current] { background: #413569; color: #fff; box-shadow: inset 3px 0 #ad99ff; }
   .nav-divider { @apply my-3 border-t; border-color: #403853; }
   .sidebar-account { @apply mt-auto flex min-w-0 items-center gap-2 border-t pt-4; border-color: #403853; }
   .avatar { @apply grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-soft text-xs font-bold text-accent; }
@@ -76,37 +76,52 @@ html:has(.overdue-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
   .mobile-header { @apply flex items-center justify-between border-b border-line bg-surface px-4 py-3; }
   .mobile-dock { @apply fixed inset-x-0 bottom-0 z-30; }
   .mobile-nav { @apply grid grid-cols-5 border-t border-line bg-surface px-1 pt-1; padding-bottom: max(.35rem, env(safe-area-inset-bottom)); }
-  .mobile-nav .nav-link { @apply flex-col justify-center gap-1 px-0 py-2 text-[10px] text-muted sm:text-xs; }
-  .mobile-nav .nav-link:is([aria-current], .active) { @apply bg-accent-soft text-accent; }
+  .mobile-nav .nav-link { @apply min-h-14 flex-col justify-center gap-0.5 px-0 py-1 text-[10px] text-muted sm:text-xs; }
+  .mobile-nav .nav-icon { @apply flex h-7 w-10 items-center justify-center rounded-full; }
+  .mobile-nav .nav-link:is([aria-current], .active) { @apply text-accent; }
+  .mobile-nav .nav-link:is([aria-current], .active) .nav-icon { @apply bg-accent-soft; }
+  .mobile-nav .nav-icon > span { inset-inline-end: 4px; top: 1px; }
   .mobile-extra { @apply mb-2 mr-3 ml-auto grid w-52 gap-1 rounded-2xl border border-line bg-surface p-2 shadow-xl; }
   .mobile-extra .nav-link { @apply hover:bg-accent-soft hover:text-accent; }
-  .panel { @apply rounded-2xl border border-line bg-surface; box-shadow: 0 2px 8px #24183a05; }
+  .panel { @apply min-w-0 rounded-2xl border border-line bg-surface; box-shadow: 0 2px 10px #24183a08; }
   .page-heading { @apply text-3xl font-bold sm:text-4xl; }
   .section-heading { @apply text-lg font-bold; }
-  .page-header { @apply flex flex-wrap items-end justify-between gap-4; }
+  .page-header { @apply flex flex-wrap items-center justify-between gap-3; }
   .form-label { @apply grid min-w-0 gap-1.5 text-sm font-semibold; }
-  .field { @apply min-h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-medium text-ink; }
+  .field { @apply min-h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 py-2 text-base font-medium text-ink md:text-sm; }
   .button { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-50; }
   .button-primary { @apply border-accent bg-accent text-white hover:text-white; }
   .button-primary:hover { background: #44309c; }
-  .icon-button { @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:bg-accent-soft hover:text-accent; }
+  .icon-button { @apply grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line text-muted hover:bg-accent-soft hover:text-accent disabled:opacity-50; }
   .notice { @apply rounded-xl bg-accent-soft px-4 py-3 text-sm text-accent; }
   .notice-error { @apply bg-rose-50 text-danger; }
   .legacy-page form.bg-surface, .legacy-page section.bg-surface, .legacy-page .bg-surface.border { @apply rounded-xl; }
   .legacy-page :is(input:not([type="checkbox"], [type="file"]), select) { @apply rounded-lg; }
   .legacy-page button { @apply rounded-lg; }
-  .calendar-grid { @apply grid grid-cols-7 gap-1.5 sm:gap-2; }
-  .calendar-day { @apply flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-transparent text-sm font-semibold transition-colors hover:bg-accent-soft sm:min-h-[58px]; }
+  .calendar-grid { @apply grid grid-cols-7 gap-0.5 sm:gap-1.5; }
+  .calendar-day { @apply flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-transparent text-sm font-semibold transition-colors hover:bg-accent-soft sm:min-h-[58px]; }
   .calendar-day[data-other-month="true"] { @apply text-muted; opacity: .65; }
-  .calendar-day[aria-pressed="true"] { @apply border-accent bg-accent-soft text-accent; opacity: 1; }
-  .calendar-day[aria-current="date"] .day-number { @apply rounded-full bg-accent text-white; }
+  .calendar-day[aria-pressed="true"] { @apply border-accent bg-accent text-white; opacity: 1; }
+  .calendar-day[aria-current="date"] .day-number { @apply rounded-full border border-current; }
+  .calendar-day[aria-pressed="true"] .day-dot { @apply bg-white; }
   .day-number { @apply grid h-6 w-6 place-items-center; }
   .day-dot { @apply h-1.5 w-1.5 rounded-full bg-accent; }
-  .choice { @apply min-h-10 rounded-lg border border-line px-2 text-sm font-semibold hover:bg-accent-soft; }
+  .choice { @apply min-h-11 rounded-lg border border-line px-2 text-sm font-semibold hover:bg-accent-soft; }
   .choice[aria-pressed="true"] { @apply border-accent bg-accent-soft text-accent; }
-  .dashboard-hero { @apply relative isolate overflow-hidden rounded-2xl px-6 py-7 text-white sm:px-8 sm:py-9; background: linear-gradient(115deg, #2d224f, #4c35a1); }
+  .dashboard-hero { @apply relative isolate overflow-hidden rounded-2xl px-5 py-5 text-white sm:px-8 sm:py-7; background: linear-gradient(120deg, #271f46, #44308c 75%, #5140a1); }
   .dashboard-hero::after { content: ""; @apply pointer-events-none absolute -right-16 -top-40 -z-10 h-[330px] w-[330px] rounded-full; box-shadow: 0 0 0 24px #ffffff0d, 0 0 0 62px #ffffff08; background: #ffffff08; }
   .stat-icon { @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent; }
+  .section-title { @apply flex min-w-0 items-center gap-2.5 text-lg font-bold; }
+  .section-icon { @apply grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent; }
+  .quiet-link { @apply inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-accent hover:bg-accent-soft; }
+  .filter-trigger { @apply flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-accent hover:bg-accent-soft; }
+  .filter-trigger::-webkit-details-marker { display: none; }
+  .segmented { @apply flex flex-wrap gap-1 rounded-xl border border-line bg-paper p-1; }
+  .segmented .choice { @apply whitespace-nowrap border-transparent px-3 text-muted; }
+  .segmented .choice[aria-pressed="true"] { @apply border-line bg-surface text-accent shadow-sm; }
+  .empty-state { @apply py-4 text-sm text-muted; }
+  .auth-shell { @apply flex min-h-dvh items-center justify-center bg-paper px-3 py-5 sm:px-6 sm:py-10; background-image: radial-gradient(ellipse at 30% 0%, #e8dfff 0%, transparent 55%); }
+  .auth-card { @apply w-full max-w-md p-5 sm:p-8; }
 }
 
 @media (max-width: 767px) {

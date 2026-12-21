@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
-import { AlertTriangle, Copy, ExternalLink, Link2, RefreshCw, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, CalendarDays, Copy, ExternalLink, CalendarRange, Link2, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { CalendarSource, GoogleCalendar, GoogleSetup, GoogleStatus, SyncRun } from "../../types";
@@ -175,8 +175,8 @@ export function IntegrationsPage() {
   }
 
   return (
-    <div className="space-y-8">
-      <header className="pb-5 border-b border-line">
+    <div className="space-y-5">
+      <header className="page-header">
         <h1 className="page-heading">Integrações</h1>
       </header>
 
@@ -190,7 +190,7 @@ export function IntegrationsPage() {
       <section className="panel p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="section-heading">Google Calendar</h2>
+            <h2 className="section-title"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Google Calendar</h2>
             <p className="text-xs text-muted mt-1">
               <strong className="text-ink">{!google ? "Carregando…" : !google.configured ? "Configuração pendente" : google.connection_status === "connected"
                 ? "Conectado" : google.connection_status === "needs_reauth" ? "Reconexão necessária" : "Desconectado"}</strong>
@@ -298,20 +298,20 @@ export function IntegrationsPage() {
       </section>
 
       {/* Bloco ICS */}
-      <section className="bg-surface border border-line p-6 space-y-5">
+      <section className="panel space-y-5 p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="font-editorial text-xl font-semibold">
-              Calendários acadêmicos (iCalendar .ics)
+            <h2 className="section-title">
+              <span className="section-icon"><CalendarRange size={18} aria-hidden="true" /></span>Calendários acadêmicos
             </h2>
             <p className="text-xs text-muted mt-1">
-              Importação somente leitura via URL HTTPS (anti-SSRF) ou upload de arquivo .ics.
+              Importe por link HTTPS ou arquivo .ics. Os eventos importados ficam disponíveis para consulta.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2 px-4 py-2 border border-line bg-paper text-xs font-medium cursor-pointer hover:border-accent self-start">
+          <label className="button cursor-pointer self-start focus-within:outline focus-within:outline-2 focus-within:outline-accent">
             <Upload className="w-3.5 h-3.5" />
             Importar arquivo .ics
-            <input type="file" accept=".ics,text/calendar" onChange={handleUploadIcs} className="hidden" />
+            <input type="file" accept=".ics,text/calendar" onChange={handleUploadIcs} className="sr-only" />
           </label>
         </div>
 

@@ -71,11 +71,13 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
   if (recovering) return <PasswordRecovery initialEmail={email} onClose={() => setRecovering(false)} />;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-paper px-4 py-8">
-      <div className="panel w-full max-w-md p-6 sm:p-8">
-        <span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>
-        <h1 className="page-heading">{registering ? "Criar conta no UniFlow" : "Entrar no UniFlow"}</h1>
-        <p className="mb-6 mt-2 text-sm text-muted">Organize suas disciplinas, tarefas e agenda. Conecte o Google Calendar quando quiser sincronizar seus eventos.</p>
+    <main className="auth-shell">
+      <div className="auth-card panel">
+        <div className="mb-5 flex items-center gap-3">
+          <span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>
+          <span className="font-bold">UniFlow</span>
+        </div>
+        <h1 className="page-heading mb-5">{registering ? "Criar conta" : "Entrar"}</h1>
 
         <AndroidUpdateNotice release={androidUpdate} />
         {error && <div className="notice notice-error mb-4" role="alert">{error}</div>}
@@ -110,21 +112,22 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
             {loading ? "Aguarde…" : registering ? "Criar conta" : "Entrar"}
           </button>
         </form>
-        {!registering && <button type="button" className="mt-3 text-sm font-semibold text-accent hover:underline"
-          onClick={() => { setPassword(""); setError(""); setRecovering(true); }}>Esqueci minha senha</button>}
-
         {googleAvailable && <a className="button mt-3 w-full" href={`${API_URL}/auth/google/start`}>Continuar com Google</a>}
 
-        <button type="button" disabled={loading} className="mt-5 text-sm font-semibold text-accent hover:underline"
-          onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>
-          {registering ? "Já tenho conta" : "Criar uma conta"}
-        </button>
-        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2">
+          {!registering && <button type="button" className="quiet-link -ml-2"
+            onClick={() => { setPassword(""); setError(""); setRecovering(true); }}>Esqueci minha senha</button>}
+          <button type="button" disabled={loading} className="quiet-link -ml-2"
+            onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>
+            {registering ? "Já tenho conta" : "Criar uma conta"}
+          </button>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4">
           <a href="/privacidade" className="text-xs text-muted hover:underline">Privacidade</a>
           <AndroidDownload release={androidDownload} />
         </div>
         <div className="mt-5"><SiteFooter /></div>
       </div>
-    </div>
+    </main>
   );
 }

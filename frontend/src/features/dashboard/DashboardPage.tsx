@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Ban, Bell, CalendarDays, CalendarOff, Check, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, Ban, Bell, CalendarDays, CalendarOff, Check, ChevronRight, CircleAlert, CircleCheck, Clock3, History, Plus, RefreshCw, X } from "lucide-react";
 import { ApiError, apiFetch, formatDateTime } from "../../lib/api";
 import { effortLabel, instant, subjectLabel, wallTime } from "../../lib/planning";
 import { DashboardData, SyncRun, Task, User } from "../../types";
@@ -16,8 +16,8 @@ const overdueActions = [
 function TaskList({ tasks, zone, empty, onSelect, disabled }: {
   tasks: Task[]; zone: string; empty: string; onSelect?: (task: Task) => void; disabled?: boolean;
 }) {
-  if (!tasks.length) return <p className="rounded-lg bg-paper p-3 text-sm text-muted">{empty}</p>;
-  const rowClass = "flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-3 text-sm hover:text-accent";
+  if (!tasks.length) return <p className="empty-state">{empty}</p>;
+  const rowClass = "flex min-h-12 items-center justify-between gap-3 rounded-lg px-1 py-2.5 text-sm hover:bg-paper hover:text-accent";
   return <ul className="divide-y divide-line">
     {tasks.map((task) => {
       const content = <>
@@ -26,7 +26,7 @@ function TaskList({ tasks, zone, empty, onSelect, disabled }: {
           <span className="block text-xs text-muted">{[task.subject && subjectLabel(task.subject), priorities[task.priority],
             task.estimated_minutes && effortLabel(task.estimated_minutes)].filter(Boolean).join(" · ")}</span>
         </span>
-        <span className="flex items-center gap-1 text-xs text-muted">
+        <span className="flex shrink-0 items-center gap-1 text-right text-xs font-medium text-muted">
           {formatDateTime(task.due_at, zone)}{onSelect && <ChevronRight size={15} aria-hidden="true" />}
         </span>
       </>;
@@ -136,7 +136,7 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
         </p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Link className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" to="/tasks?new=1"><Plus size={17} />Anotar tarefa</Link>
+        <Link className="button !border-white !bg-white !text-accent hover:!bg-accent-soft" to="/tasks?new=1"><Plus size={17} />Anotar tarefa</Link>
         <button className="button !border-white/30 !bg-white/10 !text-white hover:!bg-white/20" onClick={refresh} disabled={syncing || resolving}>
           <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando…" : "Atualizar"}
         </button>
@@ -144,63 +144,75 @@ export function DashboardPage({ user, onNoticesChanged }: { user: User; onNotice
     </header>
     {notice && <p role="status" className="notice">{notice}</p>}
     {!data ? (!notice && <p className="text-sm text-muted">Carregando resumo…</p>) : <>
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <section className="panel p-4 sm:p-5">
-          <h2 className="section-heading">Entregas de hoje</h2>
-          {taskEffort > 0 && <p className="my-2 text-xs text-muted">{effortLabel(taskEffort)} de esforço estimado{unestimated ? ` · ${unestimated} sem estimativa` : ""}</p>}
-          <div className="mt-3"><TaskList tasks={data.today_tasks} zone={user.timezone} empty="Nenhum prazo restante hoje." /></div>
-        </section>
-        <section className="panel p-4 sm:p-5">
-          <h2 className="section-heading">Próximo compromisso</h2>
-          {next ? <Link to={`/calendar?event=${next.id}`} className="mt-3 block rounded-lg bg-accent-soft p-3 hover:text-accent">
-            <p className="break-words font-bold">{next.title}</p>
-            <p className="mt-1 text-sm">{[next.all_day && nextDay ? new Intl.DateTimeFormat("pt-BR", {
-              dateStyle: "short", timeZone: "UTC",
-            }).format(new Date(nextDay + "T00:00Z")) + " · Dia inteiro" : formatDateTime(next.start_at, user.timezone),
-            next.subject && subjectLabel(next.subject), next.location].filter(Boolean).join(" · ")}</p>
-          </Link> : <p className="mt-3 rounded-lg bg-paper p-3 text-sm text-muted">Nenhum compromisso futuro com data marcada.</p>}
-          <Link to="/calendar?view=week" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Planejar a semana <ArrowUpRight size={15} /></Link>
-        </section>
-        <section className="panel p-4 sm:p-5">
-          <h2 className="section-heading">Próximas entregas</h2>
-          <div className="mt-3"><TaskList tasks={data.upcoming_tasks} zone={user.timezone} empty="Nenhum prazo após hoje." /></div>
-        </section>
-        <section className="panel p-4 sm:p-5">
-          <h2 className="section-heading">Agenda de hoje</h2>
-          {data.today_events.length ? <ul className="mt-2 divide-y divide-line">
-            {data.today_events.map((event) => <li key={event.id}>
-              <Link className="flex gap-3 py-3 hover:text-accent" to={`/calendar?event=${event.id}`}>
-                <span className="w-20 shrink-0 text-xs font-semibold text-accent">{event.all_day ? "Dia inteiro" : event.start_at ? wallTime(instant(event.start_at), user.timezone).slice(11) : "Sem hora"}</span>
-                <span className="min-w-0 break-words text-sm font-semibold">{event.title}
-                  <span className="mt-1 block text-xs font-normal text-muted">{[event.subject && subjectLabel(event.subject), event.location].filter(Boolean).join(" · ")}</span>
-                </span>
-              </Link>
-            </li>)}
-          </ul> : <p className="mt-3 flex items-center gap-2 rounded-lg bg-paper p-3 text-sm text-muted"><CalendarDays size={17} />Nenhum compromisso hoje.</p>}
-          <Link to={`/calendar?day=${day}`} className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-accent hover:underline">Abrir agenda <ArrowUpRight size={15} /></Link>
-        </section>
+      <section className={`panel px-4 py-3 sm:px-5 ${data.overdue_count ? "border-rose-200" : ""}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 ref={overdueHeading} tabIndex={-1} className="section-title">
+            <span className={`section-icon ${data.overdue_count ? "!bg-rose-50 !text-danger" : ""}`}>
+              {data.overdue_count ? <CircleAlert size={18} aria-hidden="true" /> : <CircleCheck size={18} aria-hidden="true" />}
+            </span>
+            Atrasadas ({data.overdue_count})
+          </h2>
+          {data.overdue_count > 3 && <Link className="quiet-link" to="/tasks?status=overdue">Ver todas <ArrowUpRight size={15} aria-hidden="true" /></Link>}
+        </div>
+        <TaskList tasks={data.overdue_tasks.slice(0, 3)} zone={user.timezone}
+          empty="Nenhuma tarefa atrasada." onSelect={openOverdueTask} disabled={syncing || resolving} />
+      </section>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 gap-4">
+          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <h2 className="section-title"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Agenda de hoje</h2>
+              <Link to={`/calendar?day=${day}`} className="quiet-link">Abrir agenda <ArrowUpRight size={15} aria-hidden="true" /></Link>
+            </div>
+            {data.today_events.length ? <ul className="mt-2 divide-y divide-line">
+              {data.today_events.map((event) => <li key={event.id}>
+                <Link className="flex min-h-12 items-center gap-3 rounded-lg px-1 py-2.5 hover:bg-paper hover:text-accent" to={`/calendar?event=${event.id}`}>
+                  <span className="w-[4.5rem] shrink-0 rounded-lg bg-accent-soft py-1.5 text-center text-xs font-semibold tabular-nums text-accent">{event.all_day ? "Dia inteiro" : event.start_at ? wallTime(instant(event.start_at), user.timezone).slice(11) : "Sem hora"}</span>
+                  <span className="min-w-0 flex-1 break-words text-sm font-semibold">{event.title}
+                    {(event.subject || event.location) && <span className="mt-1 block text-xs font-normal text-muted">{[event.subject && subjectLabel(event.subject), event.location].filter(Boolean).join(" · ")}</span>}
+                  </span>
+                  <ChevronRight size={15} className="shrink-0 text-muted" aria-hidden="true" />
+                </Link>
+              </li>)}
+            </ul> : <p className="empty-state">Nenhum compromisso hoje.</p>}
+          </section>
+          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+            <h2 className="section-title"><span className="section-icon"><CircleCheck size={18} aria-hidden="true" /></span>Entregas de hoje</h2>
+            {taskEffort > 0 && <p className="mt-2 text-xs text-muted">{effortLabel(taskEffort)} de esforço estimado{unestimated ? ` · ${unestimated} sem estimativa` : ""}</p>}
+            <TaskList tasks={data.today_tasks} zone={user.timezone} empty="Nenhum prazo restante hoje." />
+          </section>
+        </div>
+        <div className="grid min-w-0 gap-4">
+          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+            <h2 className="section-title"><span className="section-icon"><Clock3 size={18} aria-hidden="true" /></span>Próximo compromisso</h2>
+            {next ? <Link to={`/calendar?event=${next.id}`} className="mt-3 block rounded-xl bg-accent-soft p-3 hover:text-accent">
+              <p className="break-words font-bold">{next.title}</p>
+              <p className="mt-1 break-words text-sm text-muted">{[next.all_day && nextDay ? new Intl.DateTimeFormat("pt-BR", {
+                dateStyle: "short", timeZone: "UTC",
+              }).format(new Date(nextDay + "T00:00Z")) + " · Dia inteiro" : formatDateTime(next.start_at, user.timezone),
+              next.subject && subjectLabel(next.subject), next.location].filter(Boolean).join(" · ")}</p>
+            </Link> : <p className="empty-state">Nenhum compromisso futuro com data marcada.</p>}
+            <Link to="/calendar?view=week" className="quiet-link mt-1">Planejar a semana <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          </section>
+          <section className="panel px-4 py-3 sm:px-5 sm:py-4">
+            <h2 className="section-title"><span className="section-icon"><CalendarDays size={18} aria-hidden="true" /></span>Próximas entregas</h2>
+            <TaskList tasks={data.upcoming_tasks} zone={user.timezone} empty="Nenhum prazo após hoje." />
+          </section>
+        </div>
       </div>
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <section className="panel p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 ref={overdueHeading} tabIndex={-1} className="section-heading">Atrasadas ({data.overdue_count})</h2>
-            {data.overdue_count > 3 && <Link className="text-sm font-semibold text-accent hover:underline" to="/tasks?status=overdue">Ver todas</Link>}
-          </div>
-          <div className="mt-3"><TaskList tasks={data.overdue_tasks.slice(0, 3)} zone={user.timezone}
-            empty="Nenhuma tarefa atrasada." onSelect={openOverdueTask} disabled={syncing || resolving} /></div>
-        </section>
-        <section className="panel space-y-3 p-4 sm:p-5">
-          <h2 className="section-heading">Últimos 7 dias</h2>
-          <p className="text-sm">{data.weekly_completed} {data.weekly_completed === 1 ? "tarefa concluída" : "tarefas concluídas"} · {data.weekly_rescheduled} {data.weekly_rescheduled === 1 ? "prazo remarcado" : "prazos remarcados"}</p>
-          <div className="flex flex-wrap gap-2">
-            <Link to="/history" className="button">Abrir histórico</Link>
-            <Link to="/notifications" className="button"><Bell size={16} />{data.unread_notifications ? `${data.unread_notifications} avisos novos` : "Avisos"}</Link>
-          </div>
-        </section>
-      </div>
+      <section className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+        <div>
+          <h2 className="section-title"><span className="section-icon"><History size={18} aria-hidden="true" /></span>Últimos 7 dias</h2>
+          <p className="mt-2 text-sm text-muted">{data.weekly_completed} {data.weekly_completed === 1 ? "tarefa concluída" : "tarefas concluídas"} · {data.weekly_rescheduled} {data.weekly_rescheduled === 1 ? "prazo remarcado" : "prazos remarcados"}</p>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <Link to="/history" className="quiet-link">Abrir histórico</Link>
+          <Link to="/notifications" className="quiet-link"><Bell size={16} aria-hidden="true" />{data.unread_notifications ? `${data.unread_notifications} avisos novos` : "Avisos"}</Link>
+        </div>
+      </section>
     </>}
     {createPortal(<dialog ref={overdueDialog} aria-labelledby="overdue-task-title" aria-describedby="overdue-task-due"
-      className="overdue-dialog text-ink"
+      className="fixed-dialog text-ink"
       onCancel={(event) => { if (resolving) event.preventDefault(); }}>
       <header className="flex items-start justify-between gap-3 border-b border-line pb-4">
         <div className="min-w-0">

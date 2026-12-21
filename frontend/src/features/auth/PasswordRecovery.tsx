@@ -42,8 +42,8 @@ export function PasswordRecovery({ token, initialEmail = "", onClose }: {
     }
   }
 
-  return <main className="grid min-h-screen place-items-center bg-paper px-4 py-8">
-    <section className="panel w-full max-w-md space-y-5 p-6 sm:p-8">
+  return <main className="auth-shell">
+    <section className="auth-card panel space-y-5">
       <h1 className="page-heading">{token ? "Escolher nova senha" : "Recuperar senha"}</h1>
       {message ? <p className="notice" role="status">{message}</p> : (
         <form onSubmit={submit} className="space-y-4">
@@ -69,7 +69,7 @@ export function PasswordRecovery({ token, initialEmail = "", onClose }: {
           </button>
         </form>
       )}
-      <button type="button" className="text-sm font-semibold text-accent hover:underline" onClick={onClose} disabled={busy}>Voltar para entrar</button>
+      <button type="button" className="quiet-link -ml-2" onClick={onClose} disabled={busy}>Voltar para entrar</button>
       <SiteFooter />
     </section>
   </main>;

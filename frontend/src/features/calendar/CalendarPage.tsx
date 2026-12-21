@@ -1,5 +1,5 @@
 import { FormEvent, Fragment, useEffect, useRef, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Lock, MapPin, Pencil, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, Lock, MapPin, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
@@ -14,7 +14,6 @@ const weekdays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const durations = [[30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"]] as const;
 const fullDate = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" });
 const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "short" });
-const historyDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium" });
 const monthLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" });
 const syncLabels = { synced: "Sincronizado", pending: "Pendente", paused: "Pausado" };
 const eventSources = { uniflow: "UniFlow", google: "Google Calendar", ics: "Calendário .ics", task: "Tarefas" };
@@ -453,6 +452,13 @@ export function CalendarPage({ user }: { user: User }) {
           </button>
         </div>
       </header>
+      <div className="segmented w-fit max-w-full" role="group" aria-label="Exibição de eventos">
+        <button type="button" className="choice" aria-pressed={view === "day"} onClick={() => setView("day")}>No dia</button>
+        <button type="button" className="choice" aria-pressed={view === "week"} onClick={() => setView("week")}>Semana</button>
+        <button type="button" className="choice" aria-pressed={view === "past"} onClick={() => setView("past")}>Passados</button>
+        <button type="button" className="choice" aria-pressed={view === "upcoming"} onClick={() => setView("upcoming")}>Próximos</button>
+        <button type="button" className="choice" aria-pressed={view === "all"} onClick={() => setView("all")}>Todos</button>
+      </div>
 
       <div className={`grid items-start gap-5 ${view === "week" ? "" : "xl:grid-cols-[minmax(0,1fr)_minmax(320px,370px)]"}`}>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5">
@@ -490,17 +496,13 @@ export function CalendarPage({ user }: { user: User }) {
           <section className="panel min-w-0 p-4 sm:p-5" aria-labelledby="agenda-heading">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 id="agenda-heading" className="section-heading first-letter:uppercase">{titles[view]}</h2>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Exibição de eventos">
-                <button type="button" className="choice" aria-pressed={view === "day"} onClick={() => setView("day")}>No dia</button>
-                <button type="button" className="choice" aria-pressed={view === "week"} onClick={() => setView("week")}>Semana</button>
-                <button type="button" className="choice" aria-pressed={view === "past"} onClick={() => setView("past")}>Passados</button>
-                <button type="button" className="choice" aria-pressed={view === "upcoming"} onClick={() => setView("upcoming")}>Próximos</button>
-                <button type="button" className="choice" aria-pressed={view === "all"} onClick={() => setView("all")}>Todos</button>
-              </div>
             </div>
             <details className="mb-4" open={filtering || undefined}>
-              <summary className="cursor-pointer py-2 text-sm font-semibold text-accent">Buscar e filtrar</summary>
-              <div className="grid gap-2">
+              <summary className="filter-trigger w-fit"><SlidersHorizontal size={16} aria-hidden="true" /> Buscar e filtrar
+                {filtering && <><span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" /><span className="sr-only">Filtros ativos</span></>}
+                <ChevronDown size={16} aria-hidden="true" />
+              </summary>
+              <div className="mt-3 grid gap-2">
                 <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(150px,auto)]">
                   <label className="relative min-w-0">
                     <span className="sr-only">Buscar eventos</span>
@@ -551,10 +553,14 @@ export function CalendarPage({ user }: { user: User }) {
               </p>
             ) : (
               <ul className="divide-y divide-line">
-                {visible.map((event) => {
+                {visible.map((event, index) => {
                   const date = eventDay(event, zone);
+                  const beginsDay = view !== "day" && date && (index === 0 || eventDay(visible[index - 1], zone) !== date);
                   return (
                     <Fragment key={event.id}>
+                      {beginsDay && <li className="rounded-lg bg-paper px-3 py-2.5">
+                        <h3 className="text-sm font-semibold first-letter:uppercase">{fullDate.format(dateFromKey(date))}</h3>
+                      </li>}
                       <li className={`flex items-start justify-between gap-3 py-3 ${focusedEvent === event.id ? "bg-accent-soft" : ""}`}
                       style={event.subject ? { borderInlineStart: `3px solid ${event.subject.color}`, paddingInlineStart: 8 } : undefined}>
                       <div className="min-w-0">
@@ -565,8 +571,7 @@ export function CalendarPage({ user }: { user: User }) {
                           </button>
                         )}
                         <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-                          {view !== "day" && date && <span>{(view === "all" ? historyDate : shortDate).format(dateFromKey(date))}</span>}
-                          <span>{eventTime(event, zone)}</span>
+                          <span className="rounded-md bg-accent-soft px-1.5 py-1 font-semibold text-accent">{eventTime(event, zone)}</span>
                           <span>{event.linked_task_id ? "Prazo de tarefa" : eventTypes[event.event_type]}</span>
                           {event.subject && <span>{subjectLabel(event.subject)}</span>}
                           {event.series_id && <span>Série</span>}
