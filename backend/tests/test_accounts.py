@@ -470,8 +470,9 @@ async def test_reminder_options_keep_one_hour_and_notify_at_deadline(account_cli
     from app.integrations import notifier, web_push
     from app.models.entities import Notification, PushDevice, UserSession
 
-    first, _, engine = account_clients
+    first, second, engine = account_clients
     owner = (await create_account(first, "reminder-timing@example.com")).json()
+    other = (await create_account(second, "other-reminder-timing@example.com")).json()
     user_id = owner["user"]["id"]
     csrf = {"X-CSRF-Token": owner["csrf_token"]}
     due = datetime(2026, 12, 21, 14, tzinfo=timezone.utc)
@@ -514,6 +515,44 @@ async def test_reminder_options_keep_one_hour_and_notify_at_deadline(account_cli
                 assert db.query(Notification).filter_by(notification_type="task_reminder").count() == 1
             web_push.deliver_pending_pushes(db, user_id)
         assert sent == expected
+
+    with Session(engine) as db:
+        notice = db.query(Notification).filter_by(related_event_id=early.json()["id"]).one()
+        notice_path = f"/api/v1/notifications/{notice.id}/read"
+    assert (await second.patch(notice_path, headers={"X-CSRF-Token": other["csrf_token"]})).status_code == 404
+    opened = await first.patch(notice_path, headers=csrf)
+    assert opened.status_code == 200
+    assert opened.json()["related_event_id"] == early.json()["id"]
+    assert opened.json()["read_at"] is not None
+    assert (await first.patch(notice_path, headers=csrf)).json()["read_at"] == opened.json()["read_at"]
+
+    sent.clear()
+    due += timedelta(days=1)
+    next_event = await first.post("/api/v1/events", json={
+        "title": "Aula remarcada", "start_at": due.isoformat(),
+        "end_at": (due + timedelta(hours=1)).isoformat(), "reminder_minutes": 60,
+    }, headers=csrf)
+    next_task = await first.post("/api/v1/tasks", json={
+        "title": "Entrega cancelada", "due_at": due.isoformat(), "reminder_minutes": 60,
+    }, headers=csrf)
+    assert next_event.status_code == next_task.status_code == 201
+    current_time = due - timedelta(hours=1)
+    with Session(engine) as db:
+        notifier.evaluate_deadlines_and_notify(db, user_id)
+
+    next_start = due + timedelta(hours=1)
+    updated = await first.patch(f"/api/v1/events/{next_event.json()['id']}", json={
+        "start_at": next_start.isoformat(), "end_at": (next_start + timedelta(hours=1)).isoformat(),
+    }, headers=csrf)
+    cancelled = await first.patch(f"/api/v1/tasks/{next_task.json()['id']}", json={"status": "cancelled"}, headers=csrf)
+    assert updated.status_code == cancelled.status_code == 200
+    with Session(engine) as db:
+        assert not web_push.deliver_pending_pushes(db, user_id)
+        assert sent == []
+        current_time = due
+        notifier.evaluate_deadlines_and_notify(db, user_id)
+        assert web_push.deliver_pending_pushes(db, user_id)
+        assert sent == ["Compromisso na agenda: Aula remarcada"]
 
 
 @pytest.mark.anyio

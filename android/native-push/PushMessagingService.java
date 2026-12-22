@@ -21,7 +21,7 @@ public final class PushMessagingService extends FirebaseMessagingService {
     public void onMessageReceived(RemoteMessage message) {
         String id = message.getData().get("id");
         String kind = message.getData().get("kind");
-        if (id == null || !id.matches("[A-Fa-f0-9-]{36}") || kind == null) return;
+        if (id == null || !id.matches("[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}") || kind == null) return;
 
         String text;
         switch (kind) {
@@ -40,8 +40,8 @@ public final class PushMessagingService extends FirebaseMessagingService {
         } else {
             builder = new Notification.Builder(this).setDefaults(Notification.DEFAULT_ALL);
         }
-        PendingIntent open = PendingIntent.getActivity(this, 0, AndroidPushClient.openNotices(this),
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(this, 0, AndroidPushClient.openNotice(this, id),
+            PendingIntent.FLAG_IMMUTABLE);
         manager.notify(id, 0, builder.setContentTitle("UniFlow")
             .setContentText(text)
             .setSmallIcon(R.drawable.uniflow_push_icon)

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronDown, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ReminderTiming } from "../../components/ReminderTiming";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { addCalendarDays, atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
 import { Subject, Task, User } from "../../types";
@@ -52,6 +53,7 @@ export function TasksPage({ user }: { user: User }) {
   const formRef = useRef<HTMLFormElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const form = editing?.values ?? draft;
+  const reminderTarget = form.due_at ? atWallTime(form.due_at, user.timezone) : null;
   const filter = params.get("status") ?? "open";
   const focusId = params.get("task");
   const today = wallTime(new Date(), user.timezone).slice(0, 10);
@@ -230,12 +232,16 @@ export function TasksPage({ user }: { user: User }) {
               <input type="number" className="field" min={1} max={1440} value={form.estimated_minutes} onChange={(e) => patch({ estimated_minutes: e.target.value })} />
             </label>
             <label className="form-label">Lembrete
-              <select className="field" value={form.reminder_minutes} onChange={(e) => patch({ reminder_minutes: e.target.value })}>
+              <select className="field" value={form.reminder_minutes}
+                aria-describedby={reminderTarget && Number.isFinite(+reminderTarget) ? "task-reminder-timing" : undefined}
+                onChange={(e) => patch({ reminder_minutes: e.target.value })}>
                 <option value="">Padrão (24 h e 2 h)</option>
                 <option value="0">No horário do prazo</option>
                 {[[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [1440, "1 dia"], [2880, "2 dias"], [10080, "1 semana"]].map(([key, label]) =>
                   <option key={key} value={key}>{label}</option>)}
               </select>
+              {reminderTarget && <ReminderTiming id="task-reminder-timing" target={reminderTarget} zone={user.timezone}
+                minutes={form.reminder_minutes === "" ? null : Number(form.reminder_minutes)} />}
             </label>
             {editing && <label className="form-label">Estado
               <select className="field" value={form.status} onChange={(e) => patch({ status: e.target.value as Task["status"] })}>

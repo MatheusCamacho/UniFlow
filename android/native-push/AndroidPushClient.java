@@ -26,6 +26,11 @@ final class AndroidPushClient {
         return new Intent(Intent.ACTION_VIEW, Uri.parse(ORIGIN + "/notifications"), context, LauncherActivity.class);
     }
 
+    static Intent openNotice(Context context, String id) {
+        Intent intent = openNotices(context);
+        return intent.setData(intent.getData().buildUpon().appendQueryParameter("notice", id).build());
+    }
+
     static void register(Context context, String code, String token) throws Exception {
         JSONObject body = new JSONObject().put("pairing_code", code).put("fcm_token", token);
         HttpsURLConnection connection = request("POST", "/register", body);

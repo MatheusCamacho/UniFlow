@@ -9,4 +9,6 @@
 
 O envio para o navegador usa `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY` e `PUSH_VAPID_SUBJECT`. Preserve esse par de chaves entre releases. Ao vincular o APK, o backend desativa a inscrição anterior do navegador informada por aquela sessão.
 
-As tarefas seguem o prazo e a antecedência definidos. Os eventos com horário entram na janela de 30 minutos antes do início. O envio acompanha a frequência da automação existente.
+Tarefas com prazo e eventos com horário usam a antecedência selecionada no formulário. A opção de avisar no horário libera o lembrete a partir do início do evento ou do prazo. O servidor envia na primeira verificação que encontrar o lembrete vencido, conforme a frequência da automação.
+
+Antes de liberar um APK com mudanças nos lembretes, teste um compromisso no horário e uma tarefa com antecedência. Feche o app, bloqueie a tela e confira o remetente. Com a sessão ativa, toque em cada aviso e confira se o UniFlow abre o item correspondente. Repita depois de remarcar um compromisso e cancelar uma tarefa para verificar os horários antigos.

@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bell, Check, ChevronDown, RefreshCw, Settings2 } from "lucide-react";
 import { AndroidPushControls } from "../../components/AndroidPushControls";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { NotificationItem, SyncRun, User } from "../../types";
 
 export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNoticesChanged: () => void }) {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const noticeId = params.get("notice");
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -18,6 +21,28 @@ export function NotificationsPage({ user, onNoticesChanged }: { user: User; onNo
   useEffect(() => {
     load().catch((err: Error) => setFeedback({ message: err.message, error: true })).finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!noticeId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(noticeId)) return;
+    const request = new AbortController();
+    apiFetch<NotificationItem>(`/notifications/${noticeId}/read`, { method: "PATCH", signal: request.signal })
+      .then(async (item) => {
+        if (request.signal.aborted) return;
+        onNoticesChanged();
+        if (item.related_event_id) {
+          navigate(`/calendar?${new URLSearchParams({ event: item.related_event_id })}`, { replace: true });
+        } else if (item.related_task_id) {
+          navigate(`/tasks?${new URLSearchParams({ task: item.related_task_id })}`, { replace: true });
+        } else {
+          await load();
+          if (!request.signal.aborted) navigate("/notifications", { replace: true });
+        }
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFeedback({ message: "Não foi possível abrir este aviso.", error: true });
+      });
+    return () => request.abort();
+  }, [noticeId, navigate, onNoticesChanged]);
 
   async function handleCheckNow() {
     setChecking(true);

@@ -37,13 +37,19 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(test ? "Teste" : "UniFlow", {
     body, icon: "/icon-192.png", badge: "/notification-badge.png",
     tag: typeof payload.id === "string" ? payload.id : "uniflow-reminder",
+    data: { notice: payload.id },
   }));
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil((async () => {
-    const target = new URL("/notifications", self.location.origin).href;
+    const destination = new URL("/notifications", self.location.origin);
+    const id = event.notification.data?.notice;
+    if (typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+      destination.searchParams.set("notice", id);
+    }
+    const target = destination.href;
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const current = windows.find((window) => window.url === target) ?? windows[0];
     if (current) {

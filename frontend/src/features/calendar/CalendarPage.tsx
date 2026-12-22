@@ -1,6 +1,7 @@
 import { FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, Lock, MapPin, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ReminderTiming } from "../../components/ReminderTiming";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
 import { busyMinutes, dayIntervals, eventConflicts, WeekAgenda } from "./WeekAgenda";
@@ -138,6 +139,7 @@ export function CalendarPage({ user }: { user: User }) {
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState({ text: "", error: false });
   const titleInput = useRef<HTMLInputElement>(null);
+  const focusedEventRow = useRef<HTMLLIElement>(null);
   const loadVersion = useRef(0);
 
   async function load() {
@@ -413,6 +415,7 @@ export function CalendarPage({ user }: { user: User }) {
     : [...filtered].reverse();
   const occupied = busyMinutes(dayIntervals(visible, day, zone));
   const focusedEvent = params.get("event");
+  const focusedEventVisible = visible.some((event) => event.id === focusedEvent);
 
   useEffect(() => {
     if (!focusedEvent) return;
@@ -420,6 +423,10 @@ export function CalendarPage({ user }: { user: User }) {
     const date = event && eventDay(event, zone);
     if (date) selectDay(date);
   }, [focusedEvent, loading]);
+
+  useEffect(() => {
+    if (focusedEventVisible) focusedEventRow.current?.scrollIntoView({ block: "center" });
+  }, [focusedEvent, focusedEventVisible]);
 
   function inspectEvent(event: CalendarEvent) {
     const date = eventDay(event, zone);
@@ -561,7 +568,8 @@ export function CalendarPage({ user }: { user: User }) {
                       {beginsDay && <li className="rounded-lg bg-paper px-3 py-2.5">
                         <h3 className="text-sm font-semibold first-letter:uppercase">{fullDate.format(dateFromKey(date))}</h3>
                       </li>}
-                      <li className={`flex items-start justify-between gap-3 py-3 ${focusedEvent === event.id ? "bg-accent-soft" : ""}`}
+                      <li ref={focusedEvent === event.id ? focusedEventRow : undefined}
+                      className={`flex items-start justify-between gap-3 py-3 ${focusedEvent === event.id ? "bg-accent-soft" : ""}`}
                       style={event.subject ? { borderInlineStart: `3px solid ${event.subject.color}`, paddingInlineStart: 8 } : undefined}>
                       <div className="min-w-0">
                         {event.is_read_only || event.linked_task_id ? <p className="break-words text-sm font-bold">{event.title}</p> : (
@@ -639,7 +647,8 @@ export function CalendarPage({ user }: { user: User }) {
             <div className="grid gap-3.5">
               <TimeFields label="Início" value={start} onChange={setStart} />
               <label className="form-label">Lembrete
-                <select className="field" value={reminder} onChange={(e) => setReminder(Number(e.target.value))}>
+                <select className="field" value={reminder} aria-describedby={Number.isFinite(+startDate) ? "event-reminder-timing" : undefined}
+                  onChange={(e) => setReminder(Number(e.target.value))}>
                   <option value={0}>No horário do evento</option>
                   <option value={5}>5 min antes</option>
                   <option value={15}>15 min antes</option>
@@ -648,6 +657,7 @@ export function CalendarPage({ user }: { user: User }) {
                   <option value={120}>2 h antes</option>
                   <option value={1440}>1 dia antes</option>
                 </select>
+                <ReminderTiming id="event-reminder-timing" target={startDate} minutes={reminder} zone={zone} />
               </label>
               <fieldset>
                 <legend className="mb-1.5 text-sm font-semibold">Duração</legend>

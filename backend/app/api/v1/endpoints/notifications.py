@@ -40,7 +40,8 @@ def mark_read(notification_id: str, user: User = Depends(get_current_user), db: 
     )
     if not notif:
         raise HTTPException(status_code=404, detail="Notificação não encontrada.")
-    notif.read_at = utcnow()
-    db.commit()
-    db.refresh(notif)
+    if notif.read_at is None:
+        notif.read_at = utcnow()
+        db.commit()
+        db.refresh(notif)
     return notif
