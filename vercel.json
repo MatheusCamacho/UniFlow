@@ -8,7 +8,7 @@
         { "source": "/:page(tasks|calendar|subjects|history|notifications|integrations|account|privacidade)", "destination": "/index.html" }
       ]
     },
-    "backend": { "root": "backend/", "framework": "fastapi" }
+    "backend": { "root": "backend/", "framework": "fastapi", "entrypoint": "pyproject.toml" }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": { "service": "backend" } },

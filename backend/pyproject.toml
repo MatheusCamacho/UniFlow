@@ -14,5 +14,8 @@ dependencies = {file = ["requirements.txt"]}
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+[tool.vercel]
+entrypoint = "app.main:app"
+
 [[tool.vercel.subscribers]]
 entrypoint = "app.automation.reminder_subscriber:handle_reminder"

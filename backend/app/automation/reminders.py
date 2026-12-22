@@ -44,6 +44,7 @@ def _publish(wakes: set[tuple[str, str, str, datetime]]) -> None:
     from vercel.queue.sync import QueueClient
 
     queue = QueueClient(timeout=4)
+    count = 0
     for user_id, kind, item_id, at in sorted(wakes, key=lambda wake: wake[3]):
         try:
             queue.send(
@@ -51,8 +52,11 @@ def _publish(wakes: set[tuple[str, str, str, datetime]]) -> None:
                 delay=max(0, ceil((at - utcnow()).total_seconds())), retention=3600,
                 idempotency_key=f"{kind}:{item_id}:{at.isoformat()}",
             )
-        except Exception:
-            logger.warning("A fila não aceitou o agendamento do lembrete. A verificação periódica pode recuperá-lo.")
+            count += 1
+        except Exception as error:
+            logger.warning("A fila não aceitou o agendamento do lembrete (%s).", type(error).__name__)
+    if count:
+        logger.info("Fila de lembretes aceitou %d agendamento(s).", count)
 
 
 def schedule_changed_reminders(background: BackgroundTasks | None, items: Iterable[Task | CalendarEvent]) -> None:
