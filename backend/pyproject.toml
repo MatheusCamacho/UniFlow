@@ -1,0 +1,2 @@
+[[tool.vercel.subscribers]]
+entrypoint = "app.automation.reminder_subscriber:handle_reminder"

@@ -1,12 +1,13 @@
 from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.activity import record_activity
 from app.api.deps import get_current_user, require_owned_subject
+from app.automation.reminders import schedule_changed_reminders
 from app.db.base import ensure_utc, new_uuid, utcnow
 from app.db.session import get_db
 from app.integrations.google_calendar import PRIMARY_CALENDAR, compute_event_hash, google_connection
@@ -164,6 +165,7 @@ def create_event(
     payload: EventCreate,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    background: BackgroundTasks = None,
 ):
     require_owned_subject(db, user.id, payload.subject_id)
     zone = _checked_zone(payload.timezone)
@@ -184,6 +186,7 @@ def create_event(
     record_activity(db, user.id, "event", event, "created", f"{len(events)} ocorrências" if series_id else None)
     db.commit()
     db.refresh(event)
+    schedule_changed_reminders(background, events)
     return _with_google_status(db, user.id, [event])[0]
 
 
@@ -194,6 +197,7 @@ def update_event(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     scope: SeriesScope = "one",
+    background: BackgroundTasks = None,
 ):
     event = (
         db.query(CalendarEvent)
@@ -224,6 +228,8 @@ def update_event(
         record_activity(db, user.id, "event", event, "updated", f"{len(rows)} ocorrências" if len(rows) > 1 else None)
     db.commit()
     db.refresh(event)
+    if schedule is not None or "reminder_minutes" in changes:
+        schedule_changed_reminders(background, rows)
     return _with_google_status(db, user.id, [event])[0]
 
 
@@ -268,7 +274,7 @@ def delete_event(
 
 @router.post("/{event_id}/restore", response_model=EventOut)
 def restore_event(event_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db),
-                  scope: SeriesScope = "one"):
+                  scope: SeriesScope = "one", background: BackgroundTasks = None):
     event = db.query(CalendarEvent).filter_by(id=event_id, user_id=user.id).first()
     if not event:
         raise HTTPException(404, "Evento não encontrado.")
@@ -279,4 +285,5 @@ def restore_event(event_id: str, user: User = Depends(get_current_user), db: Ses
             member.deleted_at = None
         record_activity(db, user.id, "event", event, "restored", f"{len(rows)} ocorrências" if len(rows) > 1 else None)
         db.commit()
+        schedule_changed_reminders(background, rows)
     return _with_google_status(db, user.id, [event])[0]

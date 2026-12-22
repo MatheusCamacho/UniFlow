@@ -1,10 +1,11 @@
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from zoneinfo import ZoneInfo
 
 from app.activity import record_activity
 from app.api.deps import get_current_user, require_owned_subject
+from app.automation.reminders import schedule_changed_reminders
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
 from app.models.entities import CalendarEvent, OPEN_TASK_STATUSES, Task, User
@@ -87,6 +88,7 @@ def create_task(
     payload: TaskCreate,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    background: BackgroundTasks = None,
 ):
     data = payload.model_dump()
     require_owned_subject(db, user.id, payload.subject_id)
@@ -100,6 +102,7 @@ def create_task(
     record_activity(db, user.id, "task", task, "created")
     db.commit()
     db.refresh(task)
+    schedule_changed_reminders(background, [task])
     return task
 
 
@@ -153,8 +156,13 @@ def update_task(
     payload: TaskUpdate,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    background: BackgroundTasks = None,
 ):
-    return _apply_task_update(db, user, _locked_task(db, user, task_id), payload.model_dump(exclude_unset=True))
+    changes = payload.model_dump(exclude_unset=True)
+    task = _apply_task_update(db, user, _locked_task(db, user, task_id), changes)
+    if {"due_at", "reminder_minutes", "status"} & changes.keys():
+        schedule_changed_reminders(background, [task])
+    return task
 
 
 @router.post("/{task_id}/resolve-overdue", response_model=TaskOut)
@@ -186,7 +194,8 @@ def delete_task(
 
 
 @router.post("/{task_id}/restore", response_model=TaskOut)
-def restore_task(task_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def restore_task(task_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+                 background: BackgroundTasks = None):
     task = db.query(Task).filter_by(id=task_id, user_id=user.id).with_for_update(of=Task).first()
     if not task:
         raise HTTPException(404, "Tarefa não encontrada.")
@@ -195,4 +204,5 @@ def restore_task(task_id: str, user: User = Depends(get_current_user), db: Sessi
         _sync_linked_event_for_task(db, task)
         record_activity(db, user.id, "task", task, "restored")
         db.commit()
+        schedule_changed_reminders(background, [task])
     return task

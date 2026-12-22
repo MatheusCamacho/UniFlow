@@ -556,6 +556,57 @@ async def test_reminder_options_keep_one_hour_and_notify_at_deadline(account_cli
 
 
 @pytest.mark.anyio
+async def test_delayed_queue_tracks_new_deadline_and_drops_cancelled_tasks(account_clients, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.automation import reminder_subscriber, reminders
+    from app.integrations import notifier
+    from app.models.entities import Notification
+
+    client, _, engine = account_clients
+    user = (await create_account(client, "queued-reminders@example.com")).json()
+    csrf = {"X-CSRF-Token": user["csrf_token"]}
+    now = datetime(2026, 12, 22, 14, tzinfo=timezone.utc)
+    sent = []
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setattr(reminders, "utcnow", lambda: now)
+    monkeypatch.setattr(reminders, "_publish", sent.extend)
+    monkeypatch.setattr(reminder_subscriber, "utcnow", lambda: now)
+    monkeypatch.setattr(reminder_subscriber, "SessionLocal", lambda: Session(engine))
+    monkeypatch.setattr(notifier, "utcnow", lambda: now)
+
+    original = now + timedelta(minutes=3)
+    moved = original + timedelta(minutes=2)
+    first = await client.post("/api/v1/tasks", json={
+        "title": "Remarcada pela fila", "due_at": original.isoformat(), "reminder_minutes": 0,
+    }, headers=csrf)
+    second = await client.post("/api/v1/tasks", json={
+        "title": "Cancelada pela fila", "due_at": original.isoformat(), "reminder_minutes": 0,
+    }, headers=csrf)
+    assert first.status_code == second.status_code == 201
+    first_id, second_id = first.json()["id"], second.json()["id"]
+    assert (await client.patch(f"/api/v1/tasks/{first_id}", json={"due_at": moved.isoformat()}, headers=csrf)).status_code == 200
+    assert (await client.patch(f"/api/v1/tasks/{second_id}", json={"status": "cancelled"}, headers=csrf)).status_code == 200
+    assert [(item_id, at) for _, _, item_id, at in sent] == [(first_id, original), (second_id, original), (first_id, moved)]
+
+    def consume(wake):
+        user_id, kind, item_id, at = wake
+        reminder_subscriber.process_reminder({"user_id": user_id, "kind": kind, "item_id": item_id, "at": at.isoformat()})
+
+    now = original
+    consume(sent[0])
+    consume(sent[1])
+    with Session(engine) as db:
+        assert db.query(Notification).count() == 0
+
+    now = moved
+    consume(sent[2])
+    consume(sent[2])
+    with Session(engine) as db:
+        notice = db.query(Notification).filter_by(notification_type="task_reminder").one()
+        assert notice.related_task_id == first_id
+
+
+@pytest.mark.anyio
 async def test_email_verification_password_unlock_and_confirmed_change(account_clients, monkeypatch):
     from app.api.v1.endpoints import auth
 

@@ -19,6 +19,7 @@ from app.api.v1.endpoints import (
     tasks,
 )
 from app.core.config import get_settings
+from app.automation.reminders import schedule_upcoming_reminders
 from app.automation.worker import job_check_deadlines, job_sync_google, job_sync_ics
 from app.db.upgrade import upgrade_schema
 from app.db.session import SessionLocal, engine
@@ -106,3 +107,4 @@ def run_automation(authorization: str = Header(default="")):
     job_check_deadlines()
     job_sync_google()
     job_sync_ics()
+    schedule_upcoming_reminders()
