@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AndroidUpdateNotice } from "./components/AndroidDownload";
 import { HistoryPage } from "./features/history/HistoryPage";
@@ -17,6 +17,28 @@ import { ApiError, apiFetch, setCsrfToken } from "./lib/api";
 import { useUnreadNotifications } from "./lib/useUnreadNotifications";
 import { useAndroidRelease } from "./lib/androidRelease";
 import { User } from "./types";
+
+function AndroidNotificationLaunch() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const launchQueue = (window as Window & {
+      launchQueue?: { setConsumer: (consumer: (launch: { targetURL?: string }) => void) => void };
+    }).launchQueue;
+    if (!launchQueue) return;
+
+    launchQueue.setConsumer(({ targetURL }) => {
+      if (!targetURL || !URL.canParse(targetURL, window.location.origin)) return;
+      const url = new URL(targetURL, window.location.origin);
+      if (url.origin !== window.location.origin || url.pathname !== "/notifications" || !url.searchParams.has("notice")) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      navigate(url.pathname + url.search);
+    });
+    return () => launchQueue.setConsumer(() => {});
+  }, [navigate]);
+
+  return null;
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -72,6 +94,7 @@ export default function App() {
 
   return (
     <BrowserRouter>
+      <AndroidNotificationLaunch />
       <Layout user={user} onLogout={handleLogout} hasUnread={hasUnread}>
         <AndroidUpdateNotice release={androidUpdate} />
         {logoutError && <p className="notice notice-error mb-4" role="alert">{logoutError}</p>}
