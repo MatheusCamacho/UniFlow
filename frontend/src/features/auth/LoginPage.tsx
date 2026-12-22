@@ -73,10 +73,14 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
   return (
     <main className="auth-shell">
       <div className="auth-card panel">
-        <div className="mb-5 flex items-center gap-3">
-          <span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>
-          <span className="font-bold">UniFlow</span>
-        </div>
+        <section className="mb-5 space-y-2 border-b border-line pb-4" aria-label="Sobre o UniFlow">
+          <div className="flex items-center gap-3">
+            <span className="brand-icon"><Layers2 size={21} aria-hidden="true" /></span>
+            <span className="font-bold">UniFlow</span>
+          </div>
+          <p className="text-sm text-muted">Organize disciplinas, tarefas e compromissos em uma agenda e acompanhe os prazos com lembretes.</p>
+          <p className="text-sm text-muted">Você pode conectar o Google Calendar em Integrações para importar compromissos e sincronizar os eventos que escolher.</p>
+        </section>
         <h1 className="page-heading mb-5">{registering ? "Criar conta" : "Entrar"}</h1>
 
         <AndroidUpdateNotice release={androidUpdate} />
