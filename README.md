@@ -6,7 +6,7 @@
 
 Agenda, tarefas e disciplinas para quem estuda. Dá para acompanhar aulas, provas e entregas de mais de uma faculdade, com tudo separado por disciplina.
 
-[**Abrir o UniFlow**](https://uniflow-brown.vercel.app/) · [**Baixar para Android**](https://uniflow-brown.vercel.app/downloads/UniFlow-1.3.1.apk)
+[**Abrir o UniFlow e baixar para Android**](https://uniflow-brown.vercel.app/)
 
 ## No dia a dia
 
