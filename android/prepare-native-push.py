@@ -60,6 +60,17 @@ def prepare(project, config):
     if not re.search(r"applicationId\s*(?:=\s*)?['\"]" + re.escape(PACKAGE) + r"['\"]", build):
         raise ValueError("O applicationId no Gradle não corresponde ao UniFlow.")
     source = app / "src/main"
+    java = source / "java" / PACKAGE.replace(".", "/")
+    launcher_file = java / "LauncherActivity.java"
+    launcher = launcher_file.read_text()
+    launcher, replacements = re.subn(
+        r"\bextends\s+com\.google\.androidbrowserhelper\.trusted\.LauncherActivity\b",
+        "extends NotificationPermissionLauncher",
+        launcher,
+    )
+    if replacements != 1:
+        raise ValueError("O LauncherActivity gerado não corresponde ao modelo Bubblewrap.")
+
     manifest_file = source / "AndroidManifest.xml"
     for _, namespace in ET.iterparse(manifest_file, events=["start-ns"]):
         ET.register_namespace(*namespace)
@@ -88,8 +99,7 @@ def prepare(project, config):
     drawable = resources / "drawable-nodpi"
     drawable.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE.parent / "frontend/public/notification-badge.png", drawable / "uniflow_push_icon.png")
-    java = source / "java" / PACKAGE.replace(".", "/")
-    java.mkdir(parents=True, exist_ok=True)
+    launcher_file.write_text(launcher)
     for native_file in (HERE / "native-push").glob("*.java"):
         shutil.copyfile(native_file, java / native_file.name)
 

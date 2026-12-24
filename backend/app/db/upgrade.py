@@ -13,6 +13,7 @@ def upgrade_schema(engine) -> None:
         "subjects": {"institution": "VARCHAR(120)"},
         "push_devices": {"transport": "VARCHAR(12) NOT NULL DEFAULT 'web'", "fcm_token_hash": "VARCHAR(64)"},
         "tasks": {"reminder_minutes": "INTEGER"},
+        "calendar_connections": {"task_deadlines_reconciled": "BOOLEAN NOT NULL DEFAULT FALSE"},
         "activity_entries": {"institution": "VARCHAR(120)", "note": "TEXT"},
         "calendar_events": {
             "series_id": "VARCHAR(36)", "series_index": "INTEGER",

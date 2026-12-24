@@ -17,12 +17,12 @@ from app.api.v1.endpoints.integrations import add_google_calendar, remove_google
 from app.api.v1.endpoints.tasks import create_task
 from app.core.config import Settings
 from app.core.security import decrypt_secret, encrypt_secret, hash_password, hash_token, verify_password
-from app.db.base import Base, utcnow
+from app.db.base import Base, ensure_utc, utcnow
 from app.integrations.google_calendar import compute_event_hash, sync_google_calendar
 from app.integrations import ical_sync
 from app.integrations.ical_sync import import_ics_content, validate_public_ics_url
 from app.integrations.notifier import evaluate_deadlines_and_notify
-from app.models.entities import CalendarConnection, CalendarEvent, CalendarSource, Notification, Subject, Task, User, UserSession
+from app.models.entities import ActivityEntry, CalendarConnection, CalendarEvent, CalendarSource, Notification, Subject, Task, User, UserSession
 from app.schemas.dto import EventCreate, EventUpdate, GoogleCalendarCreate, TaskCreate
 
 
@@ -378,6 +378,61 @@ def test_google_sync_exports_and_imports_without_duplicates(db_session, demo_use
         ("Aula criada no Google", "google"),
     }
     assert next(event for event in events if event.origin == "google").all_day
+
+
+@pytest.mark.parametrize("previously_skipped", [False, True])
+def test_google_sync_moves_the_linked_task_deadline(
+    db_session, demo_user, google_connection, monkeypatch, previously_skipped,
+):
+    due = utcnow().replace(microsecond=0) + timedelta(days=1)
+    new_due = due + timedelta(hours=2)
+    task = create_task(
+        TaskCreate(title="Entrega de prova", due_at=due, sync_due_to_google=True, reminder_minutes=30),
+        user=demo_user, db=db_session,
+    )
+    remote = {}
+    changes = []
+    methods = []
+
+    def request(method, url, *, headers, params=None, json_body=None):
+        methods.append(method)
+        if method == "POST":
+            remote.update(json_body)
+            return Response(201, json=remote)
+        assert method == "GET"
+        if params is None:
+            assert url.endswith("/" + remote["id"])
+            return Response(200, json=remote)
+        if not changes and "syncToken" not in params:
+            return Response(200, json={"items": [remote], "nextSyncToken": "next"})
+        items = changes[:]
+        changes.clear()
+        return Response(200, json={"items": items, "nextSyncToken": "next"})
+
+    monkeypatch.setattr("app.integrations.google_calendar.request_with_retry", request)
+    assert trigger_google_sync(user=demo_user, db=db_session).status == "completed"
+    remote["start"] = {"dateTime": new_due.astimezone(timezone(timedelta(hours=-3))).isoformat()}
+    remote["end"] = {"dateTime": (new_due + timedelta(minutes=5)).isoformat()}
+    remote["summary"] = "Outro título no Google"
+    if previously_skipped:
+        google_connection.task_deadlines_reconciled = False
+        db_session.commit()
+    else:
+        changes.append(remote)
+
+    run = trigger_google_sync(user=demo_user, db=db_session)
+    assert run.status == "completed"
+    assert run.items_updated == 1
+    assert ensure_utc(task.due_at) == new_due
+    assert task.title == "Entrega de prova"
+    assert task.reminder_minutes == 30
+    event = db_session.query(CalendarEvent).filter_by(linked_task_id=task.id).one()
+    assert ensure_utc(event.start_at) == new_due
+    assert event.end_at is None
+    assert db_session.query(ActivityEntry).filter_by(item_id=task.id, action="rescheduled").count() == 1
+
+    assert trigger_google_sync(user=demo_user, db=db_session).items_updated == 0
+    assert methods == ["POST", "GET", "GET"] + (["GET"] if previously_skipped else []) + ["GET"]
 
 
 def test_google_sync_stops_when_renewed_token_is_rejected(db_session, demo_user, google_connection, monkeypatch):

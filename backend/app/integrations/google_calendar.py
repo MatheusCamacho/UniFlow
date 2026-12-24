@@ -6,6 +6,7 @@ from urllib.parse import quote, urlencode
 from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy.orm import Session
 
+from app.activity import record_task_reschedule
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.base import ensure_utc, utcnow
@@ -14,7 +15,10 @@ from app.models.entities import (
     CalendarConnection,
     CalendarEvent,
     ExternalEventMapping,
+    OPEN_TASK_STATUSES,
     SyncRun,
+    Task,
+    User,
 )
 
 logger = logging.getLogger("uniflow.google")
@@ -246,6 +250,71 @@ def validate_google_calendar_access(conn: CalendarConnection, calendar_id: str) 
         raise ExternalServiceError(f"O Google recusou a consulta ao calendário (HTTP {response.status_code}).", response.status_code)
 
 
+def _apply_google_task_deadline(db: Session, mapping: ExternalEventMapping, item: dict, run: SyncRun) -> None:
+    event = mapping.event
+    task = (
+        db.query(Task)
+        .filter_by(id=event.linked_task_id, user_id=run.user_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+    # As edições locais travam a tarefa antes de atualizar o evento vinculado.
+    db.refresh(event)
+    db.refresh(mapping)
+    if (
+        not task or task.deleted_at or task.status not in OPEN_TASK_STATUSES
+        or not task.sync_due_to_google or not event.sync_to_google or event.deleted_at
+        or mapping.external_event_id != item.get("id")
+        or mapping.last_synced_hash != compute_event_hash(event)
+    ):
+        return
+
+    if item.get("status") == "cancelled":
+        mapping.last_synced_hash = None
+        return
+    start = item.get("start", {}).get("dateTime")
+    if not start:
+        return
+
+    old_due = ensure_utc(task.due_at)
+    new_due = _parse_iso_datetime(start)
+    mapping.remote_etag = item.get("etag")
+    if new_due != old_due:
+        task.due_at = event.start_at = new_due
+        mapping.last_synced_hash = compute_event_hash(event)
+        owner = db.get(User, task.user_id)
+        record_task_reschedule(db, task, old_due, new_due, owner.timezone)
+        run.items_updated += 1
+
+
+def _reconcile_google_task_deadlines(db: Session, conn: CalendarConnection, run: SyncRun) -> None:
+    # Versões anteriores avançavam o syncToken sem aplicar alterações nos prazos.
+    mappings = (
+        db.query(ExternalEventMapping)
+        .join(ExternalEventMapping.event)
+        .filter(
+            ExternalEventMapping.calendar_connection_id == conn.id,
+            ExternalEventMapping.provider == "google",
+            CalendarEvent.linked_task_id.is_not(None),
+            CalendarEvent.sync_to_google.is_(True),
+            CalendarEvent.deleted_at.is_(None),
+        )
+        .all()
+    )
+    url = google_events_url(conn.calendar_id)
+    for mapping in mappings:
+        resp = _google_events_request(conn, "GET", f"{url}/{quote(mapping.external_event_id, safe='')}")
+        if resp.status_code in (404, 410):
+            continue
+        if resp.status_code != 200:
+            raise ExternalServiceError(f"Erro ao consultar prazo no Google (HTTP {resp.status_code}).", resp.status_code)
+        _apply_google_task_deadline(db, mapping, resp.json(), run)
+        db.commit()
+    conn.task_deadlines_reconciled = True
+    db.commit()
+
+
 def _pull_google_events(
     db: Session, conn: CalendarConnection, calendar: CalendarConnection, run: SyncRun,
 ) -> None:
@@ -272,6 +341,8 @@ def _pull_google_events(
         if resp.status_code == 410 and sync_token:
             logger.warning("syncToken expirado (HTTP 410). Reiniciando sincronização completa.")
             db.rollback()
+            if not read_only:
+                calendar.task_deadlines_reconciled = False
             sync_token = None
             page_token = None
             continue
@@ -300,9 +371,8 @@ def _pull_google_events(
             if mapping and mapping.event:
                 existing_event = mapping.event
                 if existing_event.linked_task_id:
-                    # A cópia do Google não altera o prazo local.
-                    if item.get("status") == "cancelled" and existing_event.sync_to_google and not existing_event.deleted_at:
-                        mapping.last_synced_hash = None
+                    if not read_only and existing_event.sync_to_google and not existing_event.deleted_at:
+                        _apply_google_task_deadline(db, mapping, item, run)
                     continue
                 if not existing_event.is_read_only:
                     if existing_event.origin == "uniflow" and not existing_event.sync_to_google:
@@ -520,6 +590,9 @@ def sync_google_calendar(
         conn.last_synced_at = utcnow()
         conn.last_error = None
         db.commit()
+
+        if not conn.task_deadlines_reconciled:
+            _reconcile_google_task_deadlines(db, conn, run)
 
         for calendar in additional_google_calendars(db, user_id):
             try:

@@ -255,7 +255,7 @@ export function TasksPage({ user }: { user: User }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.sync_due_to_google} onChange={(e) => patch({ sync_due_to_google: e.target.checked })} />
-              Enviar prazo ao Google Calendar
+              Sincronizar prazo com o Google Calendar
             </label>
             <button className="button button-primary" disabled={saving}>{editing ? "Salvar alterações" : "Adicionar tarefa"}</button>
           </div>

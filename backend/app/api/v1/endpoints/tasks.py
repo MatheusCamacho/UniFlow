@@ -1,9 +1,7 @@
-from datetime import datetime
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
-from zoneinfo import ZoneInfo
 
-from app.activity import record_activity
+from app.activity import record_activity, record_task_reschedule
 from app.api.deps import get_current_user, require_owned_subject
 from app.automation.reminders import schedule_changed_reminders
 from app.db.base import ensure_utc, utcnow
@@ -136,10 +134,7 @@ def _apply_task_update(db: Session, user: User, task: Task, updates: dict) -> Ta
 
     _sync_linked_event_for_task(db, task)
     if old_due != new_due:
-        def local_due(value: datetime | None) -> str:
-            return value.astimezone(ZoneInfo(user.timezone)).strftime("%d/%m/%Y %H:%M") if value else "Sem prazo"
-
-        record_activity(db, user.id, "task", task, "rescheduled", f"{local_due(old_due)} → {local_due(new_due)}")
+        record_task_reschedule(db, task, old_due, new_due, user.timezone)
     if task.status != old_status and task.status not in OPEN_TASK_STATUSES:
         late = task.completed_at and new_due and task.completed_at > new_due
         record_activity(db, user.id, "task", task, task.status, "Feita com atraso." if late else None)

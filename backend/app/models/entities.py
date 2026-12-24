@@ -177,6 +177,7 @@ class CalendarConnection(Base, TimestampMixin):
     refresh_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sync_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    task_deadlines_reconciled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # connected | needs_reauth | disconnected | error
     connection_status: Mapped[str] = mapped_column(String(30), default="disconnected", nullable=False)
