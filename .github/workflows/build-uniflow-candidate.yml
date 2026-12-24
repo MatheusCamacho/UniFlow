@@ -20,7 +20,7 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           build_root="$RUNNER_TEMP/uniflow-android"
           mkdir -p "$build_root/project" "$build_root/out"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
           npm install --prefix "$build_root" --no-audit --no-fund @bubblewrap/core@1.28.1
           node - "$build_root" <<'NODE'
           const fs = require("node:fs");
