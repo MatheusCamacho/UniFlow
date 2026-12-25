@@ -29,6 +29,7 @@ export interface Task {
   estimated_minutes: number | null;
   reminder_minutes: number | null;
   sync_due_to_google: boolean;
+  repeat_daily: boolean;
   completed_at: string | null;
   created_at: string;
   updated_at: string;

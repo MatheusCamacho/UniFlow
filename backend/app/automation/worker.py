@@ -5,6 +5,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from sqlalchemy import text
 
 from app.core.config import get_settings
+from app.db.base import utcnow
 from app.db.upgrade import upgrade_schema
 from app.db.session import SessionLocal, engine
 from app.integrations.google_calendar import PRIMARY_CALENDAR, sync_google_calendar
@@ -12,6 +13,7 @@ from app.integrations.ical_sync import sync_ics_url_source
 from app.integrations.notifier import evaluate_deadlines_and_notify
 from app.integrations.web_push import deliver_pending_pushes
 from app.models.entities import CalendarConnection, CalendarSource, User
+from app.task_schedule import materialize_daily_tasks
 
 logging.basicConfig(
     level=logging.INFO,
@@ -79,6 +81,7 @@ def job_sync_ics() -> None:
 
 def job_check_deadlines() -> None:
     def _execute(db):
+        materialize_daily_tasks(db, utcnow())
         users = db.query(User).filter(User.is_active.is_(True)).all()
         for user in users:
             run = evaluate_deadlines_and_notify(db, user.id, trigger="scheduled")

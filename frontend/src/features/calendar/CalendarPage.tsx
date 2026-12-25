@@ -2,6 +2,7 @@ import { FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, Lock, MapPin, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ReminderTiming } from "../../components/ReminderTiming";
+import { RequiredLabel } from "../../components/RequiredLabel";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
 import { busyMinutes, dayIntervals, eventConflicts, WeekAgenda } from "./WeekAgenda";
@@ -79,13 +80,13 @@ function TimeFields({ label, value, onChange }: { label: string; value: string; 
   const [hour, minute] = value.split(":");
   return (
     <fieldset className="min-w-0">
-      <legend className="mb-1.5 text-sm font-semibold">{label}</legend>
+      <legend className="mb-1.5 text-sm font-semibold"><RequiredLabel>{label}</RequiredLabel></legend>
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        <select className="field" aria-label={`${label}, hora`} value={hour} onChange={(e) => onChange(`${e.target.value}:${minute}`)}>
+        <select className="field" required aria-label={`${label}, hora`} value={hour} onChange={(e) => onChange(`${e.target.value}:${minute}`)}>
           {Array.from({ length: 24 }, (_, i) => <option key={i}>{twoDigits(i)}</option>)}
         </select>
         <span aria-hidden="true" className="text-muted">:</span>
-        <select className="field" aria-label={`${label}, minutos`} value={minute} onChange={(e) => onChange(`${hour}:${e.target.value}`)}>
+        <select className="field" required aria-label={`${label}, minutos`} value={minute} onChange={(e) => onChange(`${hour}:${e.target.value}`)}>
           {Array.from({ length: 60 }, (_, i) => <option key={i}>{twoDigits(i)}</option>)}
         </select>
       </div>
@@ -623,12 +624,12 @@ export function CalendarPage({ user }: { user: User }) {
             <h2 id="event-editor" className="section-heading">{editing ? "Editar evento" : "Novo evento"}</h2>
             {editing && <button type="button" className="button" disabled={saving} onClick={() => { resetEditor(); setFeedback({ text: "", error: false }); }}>Cancelar edição</button>}
           </div>
-          <label className="form-label">Título
+          <label className="form-label"><RequiredLabel>Título</RequiredLabel>
             <input ref={titleInput} className="field" type="text" required minLength={2} maxLength={200}
               value={title} onChange={(e) => { setTitle(e.target.value); if (!editing) setDraft({ ...draft, title: e.target.value }); }} placeholder="Ex.: Prova de Redes" />
           </label>
           <div className="grid grid-cols-[1.25fr_1fr] gap-3">
-            <label className="form-label">Data
+            <label className="form-label"><RequiredLabel>Data</RequiredLabel>
               <input className="field" type="date" required value={formDay} onChange={(e) => changeFormDate(e.target.value)} />
             </label>
             <label className="form-label">Tipo
@@ -676,7 +677,7 @@ export function CalendarPage({ user }: { user: User }) {
                 }}>{customEnd ? "Voltar à duração" : "Definir outro término"}</button>
               {customEnd && (
                 <>
-                  <label className="form-label">Data do término
+                  <label className="form-label"><RequiredLabel>Data do término</RequiredLabel>
                     <input className="field" required type="date" min={formDay} value={endDay || formDay} onChange={(e) => setEndDay(e.target.value)} />
                   </label>
                   <TimeFields label="Término" value={end} onChange={setEnd} />
@@ -709,7 +710,7 @@ export function CalendarPage({ user }: { user: User }) {
                 <option value="">Sem repetição</option><option value="daily">Diária</option><option value="weekly">Semanal</option><option value="biweekly">Quinzenal</option>
               </select>
             </label>
-            {frequency && <label className="form-label">Ocorrências
+            {frequency && <label className="form-label"><RequiredLabel>Ocorrências</RequiredLabel>
               <input type="number" required className="field" min={2} max={104} value={repeats || ""} onChange={(e) => setRepeats(Number(e.target.value))} />
             </label>}
           </div>}

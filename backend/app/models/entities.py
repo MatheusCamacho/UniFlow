@@ -6,6 +6,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -107,12 +108,26 @@ class Subject(Base, TimestampMixin):
 OPEN_TASK_STATUSES = ("pending", "in_progress")
 
 
+class DailyTaskSeries(Base):
+    __tablename__ = "daily_task_series"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    subject_id: Mapped[str | None] = mapped_column(ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    next_day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    template: Mapped[dict] = mapped_column(JSON, nullable=False)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Task(Base, TimestampMixin):
     __tablename__ = "tasks"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     subject_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True)
+    daily_series_id: Mapped[str | None] = mapped_column(ForeignKey("daily_task_series.id", ondelete="SET NULL"), index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # status: pending | in_progress | completed | cancelled | deadline_closed
@@ -127,6 +142,11 @@ class Task(Base, TimestampMixin):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     subject: Mapped[Subject | None] = relationship("Subject")
+    daily_series: Mapped[DailyTaskSeries | None] = relationship(lazy="selectin")
+
+    @property
+    def repeat_daily(self) -> bool:
+        return self.daily_series is not None and self.daily_series.stopped_at is None
 
     __table_args__ = (Index("ix_tasks_user_status_due", "user_id", "status", "due_at"),)
 

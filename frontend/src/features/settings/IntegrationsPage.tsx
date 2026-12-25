@@ -1,6 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { AlertTriangle, CalendarDays, Copy, ExternalLink, CalendarRange, Link2, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
+import { RequiredLabel } from "../../components/RequiredLabel";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { CalendarSource, GoogleCalendar, GoogleSetup, GoogleStatus, SyncRun } from "../../types";
 
@@ -261,7 +262,7 @@ export function IntegrationsPage() {
             </p>
             <form onSubmit={addGoogleCalendar} className="flex flex-wrap gap-2 items-end">
               <label className="flex-1 min-w-56 text-xs text-muted">
-                ID de outro calendário
+                <RequiredLabel>ID de outro calendário</RequiredLabel>
                 <input
                   type="text"
                   required
@@ -315,23 +316,17 @@ export function IntegrationsPage() {
           </label>
         </div>
 
-        <form onSubmit={handleAddIcsUrl} className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <input
-            type="text"
-            required
-            value={icsName}
-            onChange={(e) => setIcsName(e.target.value)}
-            placeholder="Nome da fonte (ex.: Calendário UniSenac)"
-            className="md:col-span-4 px-3 py-2 bg-paper border border-line text-sm"
-          />
-          <input
-            type="url"
-            required
-            value={icsUrl}
-            onChange={(e) => setIcsUrl(e.target.value)}
-            placeholder="https://instituicao.edu.br/calendario.ics"
-            className="md:col-span-6 px-3 py-2 bg-paper border border-line text-sm"
-          />
+        <form onSubmit={handleAddIcsUrl} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <label className="form-label md:col-span-4">
+            <RequiredLabel>Nome da fonte</RequiredLabel>
+            <input className="field" type="text" required value={icsName} onChange={(e) => setIcsName(e.target.value)}
+              placeholder="Ex.: Calendário UniSenac" />
+          </label>
+          <label className="form-label md:col-span-6">
+            <RequiredLabel>Link do calendário</RequiredLabel>
+            <input className="field" type="url" required value={icsUrl} onChange={(e) => setIcsUrl(e.target.value)}
+              placeholder="https://instituicao.edu.br/calendario.ics" />
+          </label>
           <button
             type="submit"
             className="md:col-span-2 px-4 py-2 bg-accent text-surface text-xs font-medium"

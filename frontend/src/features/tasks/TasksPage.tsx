@@ -1,19 +1,21 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronDown, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Ban, CalendarDays, CalendarOff, Check, ChevronDown, Clock3, MoreHorizontal, Pencil, Plus, Repeat2, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router-dom";
 import { ReminderTiming } from "../../components/ReminderTiming";
+import { RequiredLabel } from "../../components/RequiredLabel";
 import { apiFetch, formatDateTime } from "../../lib/api";
 import { addCalendarDays, atWallTime, effortLabel, instant, matches, subjectLabel, useStoredDraft, wallTime } from "../../lib/planning";
 import { Subject, Task, User } from "../../types";
 
 const priorities: Record<Task["priority"], string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
 const statuses: Record<Task["status"], string> = {
-  pending: "Pendente", in_progress: "Em andamento", completed: "Concluída",
+  pending: "Pendente", in_progress: "Em andamento", completed: "Entregue",
   cancelled: "Cancelada", deadline_closed: "Prazo encerrado",
 };
 const empty = {
   title: "", subject_id: "", description: "", priority: "normal" as Task["priority"], status: "pending" as Task["status"],
-  due_at: "", estimated_minutes: "", reminder_minutes: "", sync_due_to_google: false,
+  due_at: "", estimated_minutes: "", reminder_minutes: "", sync_due_to_google: false, repeat_daily: false,
 };
 
 function isOpen(task: Task) {
@@ -26,7 +28,7 @@ function isOverdue(task: Task) {
 
 function taskStatusLabel(task: Task) {
   if (task.status === "completed" && task.completed_at && task.due_at && instant(task.completed_at) > instant(task.due_at)) {
-    return "Feita com atraso";
+    return "Entregue com atraso";
   }
   return statuses[task.status];
 }
@@ -36,7 +38,7 @@ export function TasksPage({ user }: { user: User }) {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [draft, setDraft] = useStoredDraft(`uniflow:task-draft:${user.id}`, empty);
   const [editing, setEditing] = useState<{ id: string; values: typeof empty } | null>(null);
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState(draft.repeat_daily);
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [institution, setInstitution] = useState("");
@@ -50,6 +52,8 @@ export function TasksPage({ user }: { user: User }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [undo, setUndo] = useState<{ path: string; init: RequestInit } | null>(null);
+  const [actionTask, setActionTask] = useState<Task | null>(null);
+  const actionDialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const form = editing?.values ?? draft;
@@ -73,7 +77,7 @@ export function TasksPage({ user }: { user: User }) {
       title: task.title, subject_id: task.subject_id ?? "", description: task.description ?? "", priority: task.priority, status: task.status,
       due_at: task.due_at ? wallTime(instant(task.due_at), user.timezone) : "",
       estimated_minutes: task.estimated_minutes?.toString() ?? "", reminder_minutes: task.reminder_minutes?.toString() ?? "",
-      sync_due_to_google: task.sync_due_to_google,
+      sync_due_to_google: task.sync_due_to_google, repeat_daily: false,
     } });
     setDetails(true);
     formRef.current?.scrollIntoView({ block: "start" });
@@ -118,6 +122,12 @@ export function TasksPage({ user }: { user: User }) {
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    const { repeat_daily, ...values } = form;
+    if (repeat_daily && !form.due_at) {
+      setDetails(true);
+      setError("Informe a data e o horário para repetir a tarefa todo dia.");
+      return;
+    }
     const due = form.due_at ? atWallTime(form.due_at, user.timezone) : null;
     if (due && !Number.isFinite(+due)) {
       setError("Esse horário não existe no fuso da sua conta. Escolha outro horário.");
@@ -127,26 +137,49 @@ export function TasksPage({ user }: { user: User }) {
     // Preserve the exact instant when only another field was edited.
     const unchangedDue = previous?.due_at && wallTime(instant(previous.due_at), user.timezone) === form.due_at;
     const payload = {
-      ...form, title: form.title.trim(), subject_id: form.subject_id || null, description: form.description.trim() || null,
+      ...values, ...(!editing && { repeat_daily }),
+      title: form.title.trim(), subject_id: form.subject_id || null, description: form.description.trim() || null,
       due_at: unchangedDue ? previous.due_at : due?.toISOString() ?? null,
       estimated_minutes: form.estimated_minutes ? Number(form.estimated_minutes) : null,
       reminder_minutes: form.reminder_minutes ? Number(form.reminder_minutes) : null,
     };
     await mutate(() => apiFetch(editing ? `/tasks/${editing.id}` : "/tasks", {
       method: editing ? "PATCH" : "POST", body: JSON.stringify(payload),
-    }), editing ? "Alterações salvas." : "Tarefa adicionada.", null, () => {
+    }), editing ? "Alterações salvas." : repeat_daily ? "Repetição diária criada." : "Tarefa adicionada.", null, () => {
       if (!editing) setDraft(empty);
       setEditing(null);
       if (focusId || params.get("new")) setParams(filter === "open" ? {} : { status: filter }, { replace: true });
     });
   }
 
-  function changeStatus(task: Task) {
-    const complete = isOpen(task);
+  function changeStatus(task: Task, status: Task["status"], message: string) {
     const path = `/tasks/${task.id}`;
-    mutate(() => apiFetch(path, { method: "PATCH", body: JSON.stringify({ status: complete ? "completed" : "pending" }) }),
-      complete ? "Tarefa concluída." : "Tarefa reaberta.",
+    const resolveOverdue = isOverdue(task) && (status === "completed" || status === "cancelled" || status === "deadline_closed");
+    mutate(() => resolveOverdue
+      ? apiFetch(`${path}/resolve-overdue`, { method: "POST", body: JSON.stringify({ status, expected_due_at: task.due_at }) })
+      : apiFetch(path, { method: "PATCH", body: JSON.stringify({ status }) }), message,
       { path, init: { method: "PATCH", body: JSON.stringify({ status: task.status }) } });
+  }
+
+  function complete(task: Task) {
+    changeStatus(task, "completed", isOverdue(task) ? "Tarefa registrada como entregue com atraso." : "Tarefa registrada como entregue.");
+  }
+
+  function remove(task: Task) {
+    mutate(() => apiFetch(`/tasks/${task.id}`, { method: "DELETE" }), "Tarefa movida para a lixeira.",
+      { path: `/tasks/${task.id}/restore`, init: { method: "POST" } }, () => {
+        if (editing?.id === task.id) setEditing(null);
+      });
+  }
+
+  function openActions(task: Task) {
+    setActionTask(task);
+    actionDialog.current?.showModal();
+  }
+
+  function runAction(action: () => void) {
+    actionDialog.current?.close();
+    action();
   }
 
   function postpone(task: Task) {
@@ -203,19 +236,25 @@ export function TasksPage({ user }: { user: User }) {
           }}>Cancelar edição</button>}
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <label className="form-label w-full sm:min-w-0 sm:flex-1">Título
+          <label className="form-label w-full sm:min-w-0 sm:flex-1"><RequiredLabel>Título</RequiredLabel>
             <input ref={titleRef} className="field" required minLength={2} maxLength={200} value={form.title}
               placeholder="Ex.: revisar os exercícios de Redes" onChange={(e) => patch({ title: e.target.value })} />
           </label>
           {!details && !editing && <button className="button button-primary" disabled={saving}><Plus size={17} />Adicionar tarefa</button>}
           <button type="button" className="button" aria-expanded={details || !!editing} hidden={!!editing}
-            onClick={() => setDetails(!details)}>{details ? "Recolher detalhes" : "Prazo e detalhes"}</button>
+            onClick={() => setDetails(!details)}>{details ? "Recolher detalhes" : "Prazo e repetição"}</button>
         </div>
         {(details || editing) && <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="form-label">Prazo
-              <input className="field" type="datetime-local" value={form.due_at} onChange={(e) => patch({ due_at: e.target.value })} />
+            <label className="form-label">{form.repeat_daily ? <RequiredLabel>Primeira data e horário</RequiredLabel> : "Prazo"}
+              <input className="field" type="datetime-local" required={form.repeat_daily} value={form.due_at} onChange={(e) => patch({ due_at: e.target.value })} />
             </label>
+            {!editing && <label className="form-label">Repetição
+              <select className="field" value={form.repeat_daily ? "daily" : "none"} onChange={(e) => patch({ repeat_daily: e.target.value === "daily" })}>
+                <option value="none">Sem repetição</option>
+                <option value="daily">Todo dia no mesmo horário</option>
+              </select>
+            </label>}
             <label className="form-label">Disciplina
               <select className="field" value={form.subject_id} onChange={(e) => patch({ subject_id: e.target.value })}>
                 <option value="">Sem disciplina</option>
@@ -272,7 +311,7 @@ export function TasksPage({ user }: { user: User }) {
             next.set("status", e.target.value);
             setParams(next, { replace: true });
           }}>
-            <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Concluídas</option>
+            <option value="open">Em aberto</option><option value="overdue">Atrasadas</option><option value="completed">Entregues</option>
             <option value="closed">Encerradas</option><option value="all">Todos os estados</option>
           </select>
         </div>
@@ -317,7 +356,7 @@ export function TasksPage({ user }: { user: User }) {
         {loading ? <p className="p-5 text-sm text-muted">Carregando tarefas…</p> : !visible.length ? <p className="p-5 text-sm text-muted">Nenhuma tarefa com esses filtros.</p> :
           visible.map((task) => <article key={task.id} className="flex min-w-0 items-start gap-3 p-3 sm:p-4">
             <button type="button" disabled={saving} className="icon-button" aria-label={isOpen(task) ? `Concluir ${task.title}` : `Reabrir ${task.title}`}
-              onClick={() => changeStatus(task)}>
+              onClick={() => isOpen(task) ? complete(task) : changeStatus(task, "pending", "Tarefa reaberta.")}>
               {isOpen(task) || task.status === "completed" ? <Check size={18} className={task.status === "completed" ? "text-success" : "text-muted"} /> : <RotateCcw size={17} />}
             </button>
             <div className="min-w-0 flex-1">
@@ -328,22 +367,60 @@ export function TasksPage({ user }: { user: User }) {
                   {isOverdue(task) ? "Atrasada" : taskStatusLabel(task)}
                 </span>
                 {task.due_at && <span className="inline-flex items-center gap-1 font-semibold text-ink"><CalendarDays size={14} aria-hidden="true" />{formatDateTime(task.due_at, user.timezone)}</span>}
+                {task.repeat_daily && <span className="inline-flex items-center gap-1 font-semibold text-accent"><Repeat2 size={14} aria-hidden="true" />Todo dia</span>}
               </div>
               <p className="mt-2 break-words text-xs text-muted" style={task.subject ? { borderInlineStart: `3px solid ${task.subject.color}`, paddingInlineStart: 7 } : undefined}>
                 {[task.subject ? subjectLabel(task.subject) : "Sem disciplina", priorities[task.priority],
                   task.estimated_minutes && effortLabel(task.estimated_minutes), task.due_at && task.sync_due_to_google && "Google Calendar"].filter(Boolean).join(" · ")}
               </p>
               {task.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted">{task.description}</p>}
-              {task.due_at && isOpen(task) && <button type="button" disabled={saving}
-                className="mt-1 min-h-11 text-sm font-semibold text-accent hover:underline" onClick={() => postpone(task)}>Adiar 1 dia</button>}
             </div>
-            <button type="button" className="icon-button hover:text-danger" disabled={saving} aria-label={`Mover ${task.title} para a lixeira`} onClick={() =>
-              mutate(() => apiFetch(`/tasks/${task.id}`, { method: "DELETE" }), "Tarefa movida para a lixeira.",
-                { path: `/tasks/${task.id}/restore`, init: { method: "POST" } }, () => {
-                  if (editing?.id === task.id) setEditing(null);
-                })}><Trash2 size={16} /></button>
+            <button type="button" className="icon-button" disabled={saving} aria-haspopup="dialog"
+              aria-label={`Mais ações para ${task.title}`} onClick={() => openActions(task)}><MoreHorizontal size={21} aria-hidden="true" /></button>
           </article>)}
       </section>
+      {createPortal(<dialog ref={actionDialog} aria-labelledby="task-actions-title" className="fixed-dialog text-ink"
+        onClose={() => setActionTask(null)}>
+        <header className="flex items-start justify-between gap-3 border-b border-line pb-4">
+          <div className="min-w-0">
+            <h2 id="task-actions-title" className="break-words text-xl font-bold">{actionTask?.title}</h2>
+            {actionTask && <p className="mt-1 text-sm text-muted">
+              {isOverdue(actionTask) ? "Atrasada" : taskStatusLabel(actionTask)}
+              {actionTask.due_at && ` · ${formatDateTime(actionTask.due_at, user.timezone)}`}
+            </p>}
+          </div>
+          <button type="button" className="icon-button" autoFocus aria-label="Fechar" onClick={() => actionDialog.current?.close()}>
+            <X size={19} aria-hidden="true" />
+          </button>
+        </header>
+        {actionTask && <div className="mt-4 grid gap-2">
+          {isOpen(actionTask) ? <>
+            <button type="button" className="button justify-start bg-accent-soft text-accent" onClick={() => runAction(() => complete(actionTask))}>
+              <Check size={17} aria-hidden="true" /> {isOverdue(actionTask) ? "Marcar como entregue com atraso" : "Marcar como entregue"}
+            </button>
+            {actionTask.status === "pending" && <button type="button" className="button justify-start" onClick={() => runAction(() =>
+              changeStatus(actionTask, "in_progress", "Tarefa em andamento."))}><Clock3 size={17} aria-hidden="true" /> Marcar em andamento</button>}
+            {isOverdue(actionTask) && <button type="button" className="button justify-start" onClick={() => runAction(() =>
+              changeStatus(actionTask, "deadline_closed", "Prazo encerrado."))}><CalendarOff size={17} aria-hidden="true" /> Encerrar prazo</button>}
+            <button type="button" className="button justify-start" onClick={() => runAction(() =>
+              changeStatus(actionTask, "cancelled", "Tarefa cancelada."))}><Ban size={17} aria-hidden="true" /> Cancelar tarefa</button>
+            {actionTask.due_at && <button type="button" className="button justify-start" onClick={() => runAction(() => postpone(actionTask))}>
+              <CalendarDays size={17} aria-hidden="true" /> Adiar 1 dia
+            </button>}
+          </> : <button type="button" className="button justify-start" onClick={() => runAction(() =>
+            changeStatus(actionTask, "pending", "Tarefa reaberta."))}><RotateCcw size={17} aria-hidden="true" /> Reabrir tarefa</button>}
+          <button type="button" className="button justify-start" onClick={() => runAction(() => edit(actionTask))}>
+            <Pencil size={17} aria-hidden="true" /> Editar tarefa
+          </button>
+          {actionTask.repeat_daily && <button type="button" className="button justify-start" onClick={() => runAction(() =>
+            mutate(() => apiFetch(`/tasks/${actionTask.id}/stop-repeating`, { method: "POST" }), "Repetição diária encerrada."))}>
+            <Repeat2 size={17} aria-hidden="true" /> Parar repetição diária
+          </button>}
+          <button type="button" className="button justify-start text-danger" onClick={() => runAction(() => remove(actionTask))}>
+            <Trash2 size={17} aria-hidden="true" /> Mover para a lixeira
+          </button>
+        </div>}
+      </dialog>, document.body)}
     </div>
   );
 }

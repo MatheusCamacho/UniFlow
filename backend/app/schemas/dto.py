@@ -148,6 +148,7 @@ class TaskCreate(BaseModel):
     estimated_minutes: int | None = Field(default=None, gt=0, le=1440)
     reminder_minutes: int | None = Field(default=None, ge=0, le=10080)
     sync_due_to_google: bool = False
+    repeat_daily: bool = False
 
 
 class TaskUpdate(BaseModel):
@@ -178,6 +179,7 @@ class TaskOut(ORMModel):
     estimated_minutes: int | None
     reminder_minutes: int | None
     sync_due_to_google: bool
+    repeat_daily: bool = False
     completed_at: datetime | None
     created_at: datetime
     updated_at: datetime

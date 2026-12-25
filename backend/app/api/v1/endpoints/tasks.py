@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import update
 from sqlalchemy.orm import Session, joinedload
 
 from app.activity import record_activity, record_task_reschedule
@@ -6,56 +7,11 @@ from app.api.deps import get_current_user, require_owned_subject
 from app.automation.reminders import schedule_changed_reminders
 from app.db.base import ensure_utc, utcnow
 from app.db.session import get_db
-from app.models.entities import CalendarEvent, OPEN_TASK_STATUSES, Task, User
+from app.models.entities import DailyTaskSeries, OPEN_TASK_STATUSES, Task, User
 from app.schemas.dto import OverdueTaskResolution, TaskCreate, TaskOut, TaskUpdate
+from app.task_schedule import start_daily_series, sync_linked_event_for_task
 
 router = APIRouter(prefix="/tasks", tags=["Tarefas"])
-
-
-def _sync_linked_event_for_task(db: Session, task: Task) -> None:
-    """Mantém a marca de prazo local das tarefas abertas."""
-    existing = (
-        db.query(CalendarEvent)
-        .filter(CalendarEvent.linked_task_id == task.id, CalendarEvent.user_id == task.user_id)
-        .first()
-    )
-
-    if task.deleted_at is not None or task.status not in OPEN_TASK_STATUSES or not task.due_at:
-        if existing and existing.deleted_at is None:
-            existing.deleted_at = utcnow()
-        return
-
-    due_utc = ensure_utc(task.due_at)
-    owner = db.get(User, task.user_id)
-    timezone = owner.timezone if owner else "America/Sao_Paulo"
-    title = f"[Entrega] {task.title}"[:200]
-
-    if existing:
-        existing.title = title
-        existing.description = task.description
-        existing.subject_id = task.subject_id
-        existing.start_at = due_utc
-        existing.end_at = None
-        existing.timezone = timezone
-        existing.sync_to_google = task.sync_due_to_google
-        existing.deleted_at = None
-    else:
-        db.add(
-            CalendarEvent(
-                user_id=task.user_id,
-                subject_id=task.subject_id,
-                linked_task_id=task.id,
-                title=title,
-                description=task.description,
-                event_type="assignment",
-                all_day=False,
-                start_at=due_utc,
-                timezone=timezone,
-                origin="task",
-                sync_to_google=task.sync_due_to_google,
-                is_read_only=False,
-            )
-        )
 
 
 @router.get("", response_model=list[TaskOut])
@@ -88,7 +44,9 @@ def create_task(
     db: Session = Depends(get_db),
     background: BackgroundTasks = None,
 ):
-    data = payload.model_dump()
+    if payload.repeat_daily and (not payload.due_at or payload.status not in OPEN_TASK_STATUSES):
+        raise HTTPException(422, "Para repetir todo dia, informe a data e o horário de uma tarefa em aberto.")
+    data = payload.model_dump(exclude={"repeat_daily"})
     require_owned_subject(db, user.id, payload.subject_id)
     data['due_at'] = ensure_utc(data.get('due_at'))
     task = Task(user_id=user.id, **data)
@@ -96,11 +54,12 @@ def create_task(
         task.completed_at = utcnow()
     db.add(task)
     db.flush()
-    _sync_linked_event_for_task(db, task)
+    sync_linked_event_for_task(db, task)
+    occurrences = start_daily_series(db, task, user.timezone, utcnow()) if payload.repeat_daily else []
     record_activity(db, user.id, "task", task, "created")
     db.commit()
     db.refresh(task)
-    schedule_changed_reminders(background, [task])
+    schedule_changed_reminders(background, [task, *occurrences])
     return task
 
 
@@ -132,7 +91,7 @@ def _apply_task_update(db: Session, user: User, task: Task, updates: dict) -> Ta
     if task.status != old_status:
         task.completed_at = utcnow() if task.status == "completed" else None
 
-    _sync_linked_event_for_task(db, task)
+    sync_linked_event_for_task(db, task)
     if old_due != new_due:
         record_task_reschedule(db, task, old_due, new_due, user.timezone)
     if task.status != old_status and task.status not in OPEN_TASK_STATUSES:
@@ -172,6 +131,36 @@ def resolve_overdue_task(
     return _apply_task_update(db, user, task, {"status": payload.status})
 
 
+@router.post("/{task_id}/stop-repeating", status_code=status.HTTP_204_NO_CONTENT)
+def stop_repeating_task(task_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    task = db.query(Task).filter_by(id=task_id, user_id=user.id, deleted_at=None).first()
+    if not task or not task.daily_series_id:
+        raise HTTPException(404, "Repetição diária não encontrada.")
+
+    now = utcnow()
+    stopped = db.execute(
+        update(DailyTaskSeries)
+        .where(DailyTaskSeries.id == task.daily_series_id, DailyTaskSeries.user_id == user.id, DailyTaskSeries.stopped_at.is_(None))
+        .values(stopped_at=now)
+    )
+    if stopped.rowcount:
+        future_tasks = (
+            db.query(Task)
+            .filter(
+                Task.daily_series_id == task.daily_series_id, Task.user_id == user.id,
+                Task.id != task.id, Task.deleted_at.is_(None), Task.status.in_(OPEN_TASK_STATUSES), Task.due_at > now,
+            )
+            .order_by(Task.id)
+            .with_for_update()
+            .all()
+        )
+        for future in future_tasks:
+            future.deleted_at = now
+            sync_linked_event_for_task(db, future)
+        record_activity(db, user.id, "task", task, "updated", "Repetição diária encerrada.")
+    db.commit()
+
+
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_task(
     task_id: str,
@@ -183,7 +172,7 @@ def delete_task(
         raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
 
     task.deleted_at = utcnow()
-    _sync_linked_event_for_task(db, task)
+    sync_linked_event_for_task(db, task)
     record_activity(db, user.id, "task", task, "deleted")
     db.commit()
 
@@ -196,7 +185,7 @@ def restore_task(task_id: str, user: User = Depends(get_current_user), db: Sessi
         raise HTTPException(404, "Tarefa não encontrada.")
     if task.deleted_at is not None:
         task.deleted_at = None
-        _sync_linked_event_for_task(db, task)
+        sync_linked_event_for_task(db, task)
         record_activity(db, user.id, "task", task, "restored")
         db.commit()
         schedule_changed_reminders(background, [task])

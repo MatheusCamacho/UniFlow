@@ -2,6 +2,7 @@ import { SiteFooter } from "../../components/SiteFooter";
 import { FormEvent, useEffect, useState } from "react";
 import { Layers2 } from "lucide-react";
 import { AndroidDownload, AndroidUpdateNotice } from "../../components/AndroidDownload";
+import { RequiredLabel } from "../../components/RequiredLabel";
 import { API_URL, apiFetch, setCsrfToken } from "../../lib/api";
 import type { AndroidRelease } from "../../lib/androidRelease";
 import { User } from "../../types";
@@ -89,18 +90,18 @@ export function LoginPage({ onSuccess, androidDownload, androidUpdate }: {
         <form onSubmit={handleSubmit} className="space-y-4">
           {registering && (
             <label className="block text-sm font-semibold">
-              Nome
+              <RequiredLabel>Nome</RequiredLabel>
               <input type="text" autoComplete="name" required minLength={2} maxLength={120}
                 value={name} onChange={(e) => setName(e.target.value)} className="field mt-1.5" />
             </label>
           )}
           <label className="block text-sm font-semibold">
-            E-mail
+            <RequiredLabel>E-mail</RequiredLabel>
             <input type="email" autoComplete="username" required maxLength={255}
               value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5" />
           </label>
           <label className="block text-sm font-semibold">
-            Senha
+            <RequiredLabel>Senha</RequiredLabel>
             <input key={registering ? "new-password" : "current-password"} type="password" autoComplete={registering ? "new-password" : "current-password"} required
               minLength={registering ? minimumPasswordLength : undefined} maxLength={128} value={password}
               aria-describedby={registering ? "signup-password-hint" : undefined}

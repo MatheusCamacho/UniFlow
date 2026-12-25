@@ -572,6 +572,54 @@ def test_deadline_agenda_and_dashboard_survive_many_overdue_items(db_session, de
     assert [event.id for event in list_events(user=demo_user, db=db_session) if event.linked_task_id == task.id] == [projected.id]
 
 
+def test_daily_tasks_keep_local_time_and_have_independent_occurrences(db_session, demo_user, monkeypatch):
+    from app.api.v1.endpoints import tasks
+    from app.automation.reminders import reminder_times
+    from app.schemas.dto import TaskUpdate
+    from app.task_schedule import materialize_daily_tasks
+
+    now = datetime(2026, 3, 7, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(tasks, "utcnow", lambda: now)
+    demo_user.timezone = "America/New_York"
+    first = tasks.create_task(TaskCreate(
+        title="Estudar", repeat_daily=True, due_at=datetime.fromisoformat("2026-03-07T19:00-05:00"),
+        reminder_minutes=30, sync_due_to_google=True,
+    ), demo_user, db_session)
+    occurrences = tasks.list_tasks(user=demo_user, db=db_session)
+    assert first.repeat_daily
+    assert [ensure_utc(task.due_at).isoformat() for task in occurrences[:3]] == [
+        "2026-03-08T00:00:00+00:00",
+        "2026-03-08T23:00:00+00:00",
+        "2026-03-09T23:00:00+00:00",
+    ]
+    assert all(task.daily_series_id == first.daily_series_id and task.repeat_daily for task in occurrences)
+    assert reminder_times(occurrences[1]) == (ensure_utc(occurrences[1].due_at) - timedelta(minutes=30),)
+    assert {event.linked_task_id for event in list_events(user=demo_user, db=db_session)} == {task.id for task in occurrences}
+
+    now += timedelta(days=2)
+    tasks.update_task(first.id, TaskUpdate(status="completed"), demo_user, db_session)
+    materialize_daily_tasks(db_session, now)
+    materialize_daily_tasks(db_session, now)
+    extended = tasks.list_tasks(user=demo_user, db=db_session)
+    assert len(extended) == len(occurrences) + 2 == len({task.due_at for task in extended})
+    assert [task.status for task in extended] == ["completed"] + ["pending"] * (len(extended) - 1)
+
+    tasks.stop_repeating_task(first.id, demo_user, db_session)
+    materialize_daily_tasks(db_session, now + timedelta(days=10))
+    remaining = tasks.list_tasks(user=demo_user, db=db_session)
+    assert remaining == extended[:2]
+    assert all(not task.repeat_daily for task in remaining)
+    assert [event.linked_task_id for event in list_events(user=demo_user, db=db_session)] == [remaining[1].id]
+    assert len(tasks.list_tasks(deleted=True, user=demo_user, db=db_session)) == len(extended) - len(remaining)
+
+
+def test_daily_task_requires_date_and_time(db_session, demo_user):
+    with pytest.raises(HTTPException) as error:
+        create_task(TaskCreate(title="Estudar", repeat_daily=True), demo_user, db_session)
+    assert error.value.status_code == 422
+    assert db_session.query(Task).count() == 0
+
+
 def test_manual_series_scopes_and_dst(db_session, demo_user):
     from app.api.v1.endpoints.events import delete_event, restore_event
 
